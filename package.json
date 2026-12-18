@@ -33,7 +33,7 @@
   "dependencies": {
     "commander": "^3.0.2",
     "fast-glob": "^3.2.5",
-    "glob": "^7.1.7",
+    "glob": "^14.0.6",
     "keys-diff": "^1.0.8",
     "marky": "^1.2.2"
   },
