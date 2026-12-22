@@ -101,8 +101,14 @@ The [release workflow](.github/workflows/release.yml) uses [npm trusted publishi
 
 ### Maintainer setup
 
-1. Protect the default branch (currently `master`) and restrict who can create, move, or delete release tags. Set the GitHub Actions `npm` environment to allow the default branch and release tags only. Configure required reviewers for manual approval if desired.
-2. In the npm package settings, configure GitHub Actions trusted publishers for `FranciscoKnebel/ngx-translate-check` with environment `npm`. Allow direct `npm publish` for `release.yml`. Allow `npm dist-tag` for `promote.yml`. Configure them close to first use because npm expires unverified connections.
+Protect the default branch (currently `master`) and restrict who can create, move, or delete release tags. Configure the following GitHub environments and npm trusted publishers for `FranciscoKnebel/ngx-translate-check` close to first use because npm expires unverified connections.
+
+| GitHub environment | Allowed refs | npm trusted publisher | npm permission |
+| --- | --- | --- | --- |
+| `npm` | Default branch and release tags | `promote.yml` | `npm dist-tag` |
+| `npm-publish` | Release tags only | `release.yml` | `npm publish` |
+
+Put required reviewers or wait timers on `npm` so that approval happens **before** the workflow checks for draft releases. Keep `npm-publish` free of approval delays. It runs the publication step with a separate identity and read-only repository access.
 
 ### Release a stable version
 
@@ -110,9 +116,9 @@ The [release workflow](.github/workflows/release.yml) uses [npm trusted publishi
 2. Tag the merged commit on the default branch. For example, run `git tag v2.0.0 <merged-commit>` and `git push origin v2.0.0`.
 3. The workflow verifies the tag, package version and ancestry, then builds and tests the tarball with read-only access. Separate jobs publish that tarball to npm and create the GitHub release.
 
-A draft or prerelease for the same tag stops the workflow. Resolve it in GitHub before retrying. The workflow leaves existing release notes untouched and accepts an existing stable release.
+A draft or prerelease for the same tag stops the release check. Resolve it in GitHub before retrying. The workflow leaves existing release notes untouched and accepts an existing stable release. Avoid editing releases while publication is in progress.
 
-To recover from a failed release, rerun the failed jobs or dispatch the workflow **on the same tag** with `gh workflow run release.yml --ref v2.0.0`. The workflow checks the existing npm tarball's integrity before resuming. A mismatch stops the release.
+To recover from a publication failure, **rerun all jobs** or dispatch the workflow on the same tag with `gh workflow run release.yml --ref v2.0.0`. Publication requires a fresh release check for the current run attempt. If the version already exists on npm, the tarball integrity must match. If only the final GitHub release job failed, you can retry that job alone.
 
 To move `latest`, `next`, or `beta` to an existing stable version, run [Promote npm version](.github/workflows/promote.yml) from the default branch. Select the destination tag and enter the version without a leading `v`.
 
