@@ -1,5 +1,6 @@
 import { readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { TextDecoder } from "node:util";
 
 import type { Counts, InputUsage } from "./dictionary.js";
 export { parseFile } from "./parser.js";
@@ -75,16 +76,21 @@ async function readMatchingFiles(inputPath: string, fileTypes: string[]): Promis
   return matchingFiles.sort();
 }
 
-export async function parseTranslation(fileName: string): Promise<Record<string, unknown>> {
-  const contents = await readFile(fileName, "utf8");
-  let parsed: unknown;
+// Decode the optional UTF-8 BOM and reject invalid bytes instead of silently
+// changing translation keys to include replacement characters.
+const utf8 = new TextDecoder("utf-8", { fatal: true });
 
+async function readJson(fileName: string, kind: "translation file" | "report"): Promise<unknown> {
+  const contents = await readFile(fileName);
   try {
-    parsed = JSON.parse(contents) as unknown;
+    return JSON.parse(utf8.decode(contents));
   } catch (error) {
-    throw new Error("Invalid JSON in translation file: " + fileName, { cause: error });
+    throw new Error("Invalid JSON in " + kind + ": " + fileName, { cause: error });
   }
+}
 
+export async function parseTranslation(fileName: string): Promise<Record<string, unknown>> {
+  const parsed = await readJson(fileName, "translation file");
   if (!isRecord(parsed)) {
     throw new Error("Translation file must contain a JSON object: " + fileName);
   }
@@ -141,15 +147,7 @@ export async function writeJsonOrStdout(jsonPath: string | undefined, data: unkn
 }
 
 export async function readFilesOutput(fileName: string): Promise<FilesOutput> {
-  const contents = await readFile(fileName, "utf8");
-  let parsed: unknown;
-
-  try {
-    parsed = JSON.parse(contents) as unknown;
-  } catch (error) {
-    throw new Error("Invalid JSON report: " + fileName, { cause: error });
-  }
-
+  const parsed = await readJson(fileName, "report");
   assertFilesOutput(parsed, fileName);
   return parsed;
 }

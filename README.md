@@ -14,7 +14,7 @@ ngx-translate-check diff report.json --base 0
 ngx-translate-check diff-input report.json
 ~~~
 
-Each command writes JSON to stdout. Use `--json <path>` to write a file instead. The CLI appends `.json` if needed. Diagnostics go to stderr. A successful comparison exits with code 0 even when it finds differences. Invalid input and file errors produce a nonzero exit code.
+Each command writes JSON to stdout. Use `--json <path>` to write a file instead. The CLI appends `.json` if needed. Translation and report files must use UTF-8. A leading byte order mark is optional. Diagnostics go to stderr. A successful comparison exits with code 0 even when it finds differences. Invalid input and file errors produce a nonzero exit code.
 
 ### Scan source and translation files
 

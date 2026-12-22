@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -210,4 +211,36 @@ test("rejects malformed reports instead of silently losing keys", async (context
       code: 1, stdout: "", stderr: /broken\.json/,
     });
   }
+});
+
+test("reads UTF-8 byte order marks in translations and reports", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-utf8-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const language = join(directory, "en.json");
+  const report = join(directory, "report.json");
+  await writeFile(language, '\uFEFF{"SAVE":"Save"}');
+  const result = await execFileAsync(process.execPath, [cliPath, "files", directory, "--i18nPath", directory]);
+  assert.deepEqual(JSON.parse(result.stdout).translations, { [language]: { SAVE: 1 } });
+
+  await writeFile(report, "\uFEFF" + result.stdout);
+  const { stdout } = await execFileAsync(process.execPath, [cliPath, "diff-input", report]);
+  assert.deepEqual(JSON.parse(stdout)[language]["in " + language + ", not in input files"], { SAVE: 1 });
+});
+
+test("reports invalid translations and write failures without emitting a partial report", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-errors-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const translation = join(directory, "en.json");
+  const args = [cliPath, "files", directory, "--i18nPath", directory];
+  const invalidUtf8 = Buffer.from('{"invalid\xff":"value"}', "latin1");
+  for (const invalid of ["{", "[]", "null", invalidUtf8]) {
+    await writeFile(translation, invalid);
+    await assert.rejects(execFileAsync(process.execPath, args), {
+      code: 1, stdout: "", stderr: /en\.json/,
+    });
+  }
+  await writeFile(translation, "{}");
+  await assert.rejects(execFileAsync(process.execPath, [...args, "--json", join(directory, "missing", "report")]), {
+    code: 1, stdout: "", stderr: /report\.json/,
+  });
 });
