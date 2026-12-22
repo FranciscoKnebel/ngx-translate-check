@@ -570,3 +570,34 @@ test("deferred block conditions expose only their literal translation inputs", a
   ].join("\n"));
   assert.deepEqual(parseFile(file), ["VISIBLE", "READY", "HYDRATE"]);
 });
+
+test("tagged templates in structural directives leave the following binding intact", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-tagged-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "<ng-container *ngTemplateOutlet=\"tpl`user` context translateService.instant('PROFILE')\"></ng-container>",
+    "<ng-container *ngTemplateOutlet=\"tpl`user` context lookup('language') | translate\"></ng-container>",
+    "<div *select=\"tpl`user.${id}` from `LABEL` | translate\"></div>",
+    "{{ translateService.get([`ONE`, `DYNAMIC.${id}`, tag`ARG`, 'TWO']) }}",
+    "{{ tag`IGNORE` | translate }} {{ `LITERAL` | translate }}",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["PROFILE", "LABEL", "ONE", "TWO", "LITERAL"]);
+});
+
+test("operator-like properties and numeric literals can end structural directive inputs", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-binding-values-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "<div *select=\"templates.in context translateService.instant('PROFILE')\"></div>",
+    "<div *select=\"templates?.typeof context lookup('language') | translate\"></div>",
+    "<div *select=\"entry | in context 'PIPE' | translate\"></div>",
+    "<div *select=\"entry || typeof lookup('type') | translate\"></div>",
+    "<div *select=\"1e3 context 'THOUSAND' | translate\"></div>",
+    "<div *select=\"1_000 context translateService.get('COUNT')\"></div>",
+    "<div *select=\".5e-2 context 'FRACTION' | translate\"></div>",
+    "<div *select=\"name in lookup('k') | translate\"></div>",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["PROFILE", "PIPE", "THOUSAND", "COUNT", "FRACTION"]);
+});

@@ -11,6 +11,11 @@ function isPunctuation(token: Token | undefined, value: string): boolean {
   return token?.type === 'punctuator' && token.value === value;
 }
 
+function literalKey(token: Token | undefined): string | undefined {
+  // Templates with substitutions have no static text value.
+  return token?.type === 'string' || token?.type === 'template' ? token.value : undefined;
+}
+
 function nestingChange(token: Token): number {
   if (token.type === 'template-open') return 1;
   if (token.type === 'template-close') return -1;
@@ -49,8 +54,9 @@ function collectArgument(tokens: Token[], start: number, keys: string[], closing
   let index = start;
   while (isPunctuation(tokens[index], '(')) index++;
   const argument = tokens[index];
-  if (argument?.type === 'string' && argument.value && endsArgument(tokens, index + 1, closing, index - start)) {
-    keys.push(argument.value);
+  const key = literalKey(argument);
+  if (key && endsArgument(tokens, index + 1, closing, index - start)) {
+    keys.push(key);
     return;
   }
   // Only the first argument can be an array. Its elements must be individual literals.
@@ -89,8 +95,7 @@ function isPipeArgument(tokens: Token[], colon: number): boolean {
     // Match complete ternaries in an earlier argument before deciding
     // whether the current colon introduces a ternary's false branch.
     if (op === ':') unmatchedColons++;
-    const optionalChain = isPunctuation(tokens[index + 1], '.') && !/^\d$/.test(tokens[index + 2]?.value);
-    if (op === '?' && !optionalChain &&
+    if (op === '?' && !isPunctuation(tokens[index + 1], '.') &&
         !isPunctuation(tokens[index + 1], '?') && !isPunctuation(tokens[index - 1], '?')) {
       if (unmatchedColons === 0) return false;
       unmatchedColons--;
@@ -108,8 +113,13 @@ function canEndExpression(tokens: Token[], start: number, end: number): boolean 
   while (end > start && isPunctuation(tokens[end - 1], '!')) end--;
   if (end === start) return false;
   const token = tokens[end - 1];
-  if (token.type === 'identifier') return !['typeof', 'void', 'in', 'instanceof'].includes(token.value);
-  if (token.type === 'punctuator') return /^[\d)\]}]$/.test(token.value);
+  if (token.type === 'identifier') {
+    // Keyword spellings are ordinary names after a property access or pipe.
+    const property = isPunctuation(tokens[end - 2], '.');
+    const pipe = isPunctuation(tokens[end - 2], '|') && !isPunctuation(tokens[end - 3], '|');
+    return property || pipe || !['typeof', 'void', 'in', 'instanceof'].includes(token.value);
+  }
+  if (token.type === 'punctuator') return ')]}'.includes(token.value);
   return token.type !== 'template-open';
 }
 
@@ -202,8 +212,9 @@ function collectTemplate(template: string, servicePath: string[], keys: string[]
   for (const { text, kind } of extractAngularExpressions(template)) {
     for (const tokens of bindingInputs(tokenizeExpression(text), kind)) {
       for (const [index, token] of tokens.entries()) {
-        if (token.type === 'string' && token.value && isPipeLiteral(tokens, index)) {
-          keys.push(token.value);
+        const key = literalKey(token);
+        if (key && isPipeLiteral(tokens, index)) {
+          keys.push(key);
         } else if (token.type === 'identifier' && token.value === servicePath[0]) {
           const argument = serviceArgument(tokens, index, servicePath);
           if (argument !== undefined) collectArgument(tokens, argument, keys);

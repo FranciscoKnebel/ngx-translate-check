@@ -1,7 +1,11 @@
 export interface Token {
-  type: 'identifier' | 'punctuator' | 'string' | 'regular-expression' | 'template' | 'template-open' | 'template-close';
+  type: 'identifier' | 'punctuator' | 'number' | 'string' | 'regular-expression' | 'template' | 'template-open' | 'template-close';
   value: string;
 }
+
+// Keep separators, fractional parts and exponents inside the number so they
+// cannot be mistaken for the next structural directive binding.
+const numberAt = /(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?/y;
 
 function isIdentifierPart(character: string | undefined): boolean {
   return character !== undefined && /[\w$]/.test(character);
@@ -86,8 +90,10 @@ export function tokenizeExpression(source: string): Token[] {
     const previous = tokens[previousIndex];
     if (!previous || previous.type === 'template-open') return true;
 
-    if (previous.type === 'identifier' && ['void', 'typeof', 'instanceof', 'in', 'of'].includes(previous.value)) {
-      return true;
+    if (previous.type === 'identifier') {
+      const before = tokens[previousIndex - 1];
+      if (before?.type === 'punctuator' && before.value === '.') return false;
+      return ['void', 'typeof', 'instanceof', 'in', 'of'].includes(previous.value);
     }
 
     return previous.type === 'punctuator' &&
@@ -126,7 +132,9 @@ export function tokenizeExpression(source: string): Token[] {
         index += 2;
       } else if (character === '`') {
         if (!hasInterpolation) {
-          tokens.push({ type: 'string', value: decodeStringValue(source.slice(contentStart, index)) });
+          // A tagged template belongs to its tag. Only single and double
+          // quotes can delimit a structural directive binding name.
+          tokens.push({ type: 'template', value: decodeStringValue(source.slice(contentStart, index)) });
         }
         return index + 1;
       } else if (character === '$' && source[index + 1] === '{') {
@@ -161,6 +169,11 @@ export function tokenizeExpression(source: string): Token[] {
       } else if (source.startsWith('...', index)) {
         tokens.push({ type: 'punctuator', value: '...' });
         index += 3;
+      } else if (/\d/.test(character) || (character === '.' && /\d/.test(nextCharacter))) {
+        numberAt.lastIndex = index;
+        const value = numberAt.exec(source)![0];
+        tokens.push({ type: 'number', value });
+        index = numberAt.lastIndex;
       } else if (character === '/' && nextCharacter === '/') {
         return source.length;
       } else if (source.startsWith('<!--', index)) {
