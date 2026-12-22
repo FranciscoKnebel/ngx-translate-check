@@ -277,3 +277,44 @@ test("ignores arguments to a preceding pipe while keeping nested literal transla
   ].join("\n"));
   assert.deepEqual(parseFile(file), ["ARG", "YES", "NO", "TITLE", "NESTED"]);
 });
+
+test("trailing comments respect Angular block and declaration delimiters", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-block-comments-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "@if (loggedIn // user state) { {{ 'SAVE' | translate }} }",
+    "@switch (theme // selected) { @case ('dark') { {{ 'DARK' | translate }} } }",
+    "@let title = 'LABEL' | translate // title; {{ 'NEXT' | translate }}",
+    "<footer>{{ 'HELP' | translate }}</footer>",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["SAVE", "DARK", "LABEL", "NEXT", "HELP"]);
+});
+
+test("a ternary in a preceding pipe argument does not change which value gets translated", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-ternary-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "{{ count | i18nPlural:compact ? shortLabels : longLabels:('en') | translate }}",
+    "{{ count | i18nPlural:old ? compact ? a : b : c:'fr' | translate }}",
+    "{{ count | format:compact ? 'A' : 'B' | translate }}",
+    "{{ flag ? 'X' : flag2 ? 'Y' : 'Z' | translate }}",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["B", "Z"]);
+});
+
+test("accepts imported and multiline union types without counting runtime fragments", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-import-types-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "component.ts");
+  await writeFile(file, [
+    "translateService.instant('TITLE' satisfies keyof typeof import('./assets/i18n/en.json'));",
+    "translateService.get(['SAVE'] satisfies import('./keys').TranslationKey[]);",
+    "translateService.instant('PAGE.TITLE' satisfies",
+    "  | `PAGE.${string}`",
+    "  | `FORM.${string}`);",
+    "translateService.instant('PREFIX.' as import('./keys').TranslationKey + id);",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["TITLE", "SAVE", "PAGE.TITLE"]);
+});

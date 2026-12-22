@@ -54,6 +54,8 @@ function serviceArgument(tokens: Token[], index: number, path: string[]): number
 function afterAssertions(tokens: Token[], index: number): number {
   while (isPunctuation(tokens[index], '!')) index++;
   while (tokens[index]?.type === 'identifier' && ['as', 'satisfies'].includes(tokens[index].value)) {
+    // Multiline union and intersection types may start with a separator.
+    if (isPunctuation(tokens[index + 1], '|') || isPunctuation(tokens[index + 1], '&')) index++;
     do {
       index++;
       while (tokens[index]?.type === 'identifier' &&
@@ -67,7 +69,9 @@ function afterAssertions(tokens: Token[], index: number): number {
       } else if (tokens[index]?.type === 'template') {
         index = afterTemplateType(tokens, index);
       } else if (tokens[index]?.type === 'identifier' || tokens[index]?.type === 'string') {
+        const imported = tokens[index].type === 'identifier' && tokens[index].value === 'import';
         index++;
+        if (imported) index = afterGroup(tokens, index, '(', ')');
         while (isPunctuation(tokens[index], '.') && tokens[index + 1]?.type === 'identifier') index += 2;
         index = afterGroup(tokens, index, '<', '>');
       } else {
@@ -124,6 +128,7 @@ function collectArgument(tokens: Token[], start: number, keys: string[], closing
 // Only inspect operators at the same nesting level as the colon.
 function isPipeArgument(tokens: Token[], colon: number): boolean {
   let depth = 0;
+  let unmatchedColons = 0;
   let foundPipe = false;
   for (let index = colon - 1; index >= 0; index--) {
     const token = tokens[index];
@@ -135,8 +140,14 @@ function isPipeArgument(tokens: Token[], colon: number): boolean {
     if ('([{'.includes(op) && --depth < 0) break;
     if (depth > 0) continue;
     if (op === ',' || op === ';' || (op === ':' && foundPipe)) break;
+    // Match complete ternaries in an earlier argument before deciding
+    // whether the current colon introduces a ternary's false branch.
+    if (op === ':') unmatchedColons++;
     if (op === '?' && !isPunctuation(tokens[index + 1], '.') &&
-        !isPunctuation(tokens[index + 1], '?') && !isPunctuation(tokens[index - 1], '?')) return false;
+        !isPunctuation(tokens[index + 1], '?') && !isPunctuation(tokens[index - 1], '?')) {
+      if (unmatchedColons === 0) return false;
+      unmatchedColons--;
+    }
     if (op === '|' && !isPunctuation(tokens[index - 1], '|') && !isPunctuation(tokens[index + 1], '|')) {
       foundPipe = true;
     }
