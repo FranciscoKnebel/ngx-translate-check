@@ -34,6 +34,8 @@ ngx-translate-check files ./my-angular-project --i18nPath ./translations --input
 
 The scanner looks for literal keys in Angular `translate` pipes and calls to `instant`, `get`, `stream`, and `getStreamOnTranslationChange`. It supports multiline pipes, inline templates, Angular control flow, `@let`, and literal array elements. It does not evaluate code or resolve dynamically constructed keys. Review reported unused keys before deleting translations.
 
+For JavaScript and TypeScript files, the CLI loads its own TypeScript parser when it finds a possible service reference or inline template. It reads syntax only. You can scan a project without installing its dependencies or configuring a `tsconfig.json`.
+
 A report for a project scanned from `.` might look like this.
 
 ~~~json
@@ -93,7 +95,7 @@ npm ci
 npm run verify
 ~~~
 
-`verify` runs ESLint, builds with strict TypeScript checking, runs the Node.js tests, then packs and installs the CLI in a temporary directory and checks its executable and HTML entity handling. The [CI workflow](.github/workflows/ci.yml) runs these checks on Node.js 24 and 26. For a quick local cycle use `npm test` or `npm run typecheck`.
+`verify` runs ESLint, builds with strict TypeScript checking, runs the Node.js tests, then packs and installs the CLI in a temporary directory and checks its executable, TypeScript parsing and HTML entity handling. The [CI workflow](.github/workflows/ci.yml) runs these checks on Node.js 24 and 26. For a quick local cycle use `npm test` or `npm run typecheck`.
 
 ## Publishing
 

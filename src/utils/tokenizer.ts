@@ -38,15 +38,14 @@ export function skipRegularExpression(source: string, index: number): number {
 
 export const regexPrefixes = new Set('({[,;=!:?&|+-*%^~<>/');
 
-export function tokenizeCode(source: string, stringEscapeMode: 'javascript' | 'angular' = 'javascript'): Token[] {
+export function tokenizeExpression(source: string): Token[] {
   const tokens: Token[] = [];
 
   function isIdentifierStart(character: string | undefined): boolean {
     return character !== undefined && /[A-Za-z_$]/.test(character);
   }
 
-  function decodeStringValue(value: string, isTemplateLiteral = false, isAngularExpression = false): string {
-    if (isTemplateLiteral) value = value.replace(/\r\n?/g, '\n');
+  function decodeStringValue(value: string): string {
     if (!value.includes('\\')) return value;
     let decoded = '';
 
@@ -58,95 +57,22 @@ export function tokenizeCode(source: string, stringEscapeMode: 'javascript' | 'a
       }
 
       const escaped = value[++index];
-      if (isAngularExpression) {
-        if (escaped === 'u') {
-          const hex = value.slice(index + 1, index + 5);
-          if (/^[\da-fA-F]{4}$/.test(hex)) {
-            decoded += String.fromCharCode(parseInt(hex, 16));
-            index += 4;
-          } else {
-            decoded += escaped;
-          }
+      if (escaped === 'u') {
+        const hex = value.slice(index + 1, index + 5);
+        if (/^[\da-fA-F]{4}$/.test(hex)) {
+          decoded += String.fromCharCode(parseInt(hex, 16));
+          index += 4;
         } else {
-          switch (escaped) {
-            case 'n': decoded += '\n'; break;
-            case 'f': decoded += '\f'; break;
-            case 'r': decoded += '\r'; break;
-            case 't': decoded += '\t'; break;
-            case 'v': decoded += '\v'; break;
-            default: decoded += escaped;
-          }
-        }
-        continue;
-      }
-
-      switch (escaped) {
-        case 'b': decoded += '\b'; break;
-        case 'f': decoded += '\f'; break;
-        case 'n': decoded += '\n'; break;
-        case 'r': decoded += '\r'; break;
-        case 't': decoded += '\t'; break;
-        case 'v': decoded += '\v'; break;
-        case '\n': break;
-        case '\r':
-          if (value[index + 1] === '\n') index++;
-          break;
-        case '\u2028':
-        case '\u2029': break;
-        case 'x': {
-          const hex = value.slice(index + 1, index + 3);
-          if (/^[\da-fA-F]{2}$/.test(hex)) {
-            decoded += String.fromCharCode(parseInt(hex, 16));
-            index += 2;
-          } else {
-            decoded += escaped;
-          }
-          break;
-        }
-        case 'u': {
-          if (value[index + 1] === '{') {
-            const braceEnd = value.indexOf('}', index + 2);
-            const hex = braceEnd === -1 ? '' : value.slice(index + 2, braceEnd);
-            const codePoint = /^[\da-fA-F]{1,6}$/.test(hex) ? parseInt(hex, 16) : -1;
-            if (codePoint >= 0 && codePoint <= 0x10ffff) {
-              decoded += String.fromCodePoint(codePoint);
-              index = braceEnd;
-            } else {
-              decoded += escaped;
-            }
-          } else {
-            const hex = value.slice(index + 1, index + 5);
-            if (/^[\da-fA-F]{4}$/.test(hex)) {
-              decoded += String.fromCharCode(parseInt(hex, 16));
-              index += 4;
-            } else {
-              decoded += escaped;
-            }
-          }
-          break;
-        }
-        default: {
-          if (escaped >= '0' && escaped <= '7') {
-            // Legacy octal escape from non-strict JavaScript: \0 through \377,
-            // consuming the longest prefix of up to three octal digits that
-            // stays within a single character code.
-            let digits = escaped;
-            while (digits.length < 3 && /^[0-7]$/.test(value[index + 1] || '')) {
-              digits += value[++index];
-            }
-
-            let charCode = parseInt(digits, 8);
-            while (charCode > 255 && digits.length > 1) {
-              index--;
-              digits = digits.slice(0, -1);
-              charCode = parseInt(digits, 8);
-            }
-
-            decoded += String.fromCharCode(charCode);
-            break;
-          }
-
           decoded += escaped;
+        }
+      } else {
+        switch (escaped) {
+          case 'n': decoded += '\n'; break;
+          case 'f': decoded += '\f'; break;
+          case 'r': decoded += '\r'; break;
+          case 't': decoded += '\t'; break;
+          case 'v': decoded += '\v'; break;
+          default: decoded += escaped;
         }
       }
     }
@@ -160,26 +86,8 @@ export function tokenizeCode(source: string, stringEscapeMode: 'javascript' | 'a
     const previous = tokens[previousIndex];
     if (!previous || previous.type === 'template-open') return true;
 
-    if (
-      previous.type === 'identifier' &&
-      ['return', 'throw', 'case', 'delete', 'void', 'typeof', 'instanceof', 'in', 'of', 'yield', 'await', 'else', 'do'].includes(previous.value)
-    ) {
+    if (previous.type === 'identifier' && ['void', 'typeof', 'instanceof', 'in', 'of'].includes(previous.value)) {
       return true;
-    }
-
-    if (previous.type === 'punctuator' && previous.value === ')') {
-      let parenthesisDepth = 0;
-
-      for (let index = previousIndex; index >= 0; index--) {
-        if (tokens[index].type === 'punctuator' && tokens[index].value === ')') parenthesisDepth++;
-        if (tokens[index].type === 'punctuator' && tokens[index].value === '(') parenthesisDepth--;
-
-        if (parenthesisDepth === 0) {
-          const condition = tokens[index - 1];
-          return condition && condition.type === 'identifier' &&
-            ['if', 'while', 'for', 'with', 'switch', 'catch'].includes(condition.value);
-        }
-      }
     }
 
     return previous.type === 'punctuator' &&
@@ -196,10 +104,8 @@ export function tokenizeCode(source: string, stringEscapeMode: 'javascript' | 'a
       if (character === '\\') {
         index += source[index + 1] === '\r' && source[index + 2] === '\n' ? 3 : 2;
       } else if (character === quote) {
-        tokens.push({ type: 'string', value: decodeStringValue(source.slice(start, index), false, stringEscapeMode === 'angular') });
+        tokens.push({ type: 'string', value: decodeStringValue(source.slice(start, index)) });
         return index + 1;
-      } else if ((character === '\n' || character === '\r') && stringEscapeMode !== 'angular') {
-        return index;
       } else {
         index++;
       }
@@ -220,7 +126,7 @@ export function tokenizeCode(source: string, stringEscapeMode: 'javascript' | 'a
         index += 2;
       } else if (character === '`') {
         if (!hasInterpolation) {
-          tokens.push({ type: 'string', value: decodeStringValue(source.slice(contentStart, index), true, stringEscapeMode === 'angular') });
+          tokens.push({ type: 'string', value: decodeStringValue(source.slice(contentStart, index)) });
         }
         return index + 1;
       } else if (character === '$' && source[index + 1] === '{') {
@@ -253,9 +159,7 @@ export function tokenizeCode(source: string, stringEscapeMode: 'javascript' | 'a
       if (/\s/.test(character)) {
         index++;
       } else if (character === '/' && nextCharacter === '/') {
-        if (stringEscapeMode === 'angular') return source.length;
-        index += 2;
-        while (index < source.length && source[index] !== '\n' && source[index] !== '\r') index++;
+        return source.length;
       } else if (source.startsWith('<!--', index)) {
         index += 4;
         while (index < source.length && !source.startsWith('-->', index)) index++;

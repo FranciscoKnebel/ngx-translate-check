@@ -375,3 +375,36 @@ test("type arguments cannot close on an arrow or supply array keys", async (cont
   ].join("\n"));
   assert.deepEqual(parseFile(file), ["TITLE", "CALL", "en.PAGE.SAVE", "AFTER", "END", "LAST", "BETWEEN"]);
 });
+
+test("comparisons in typed and dynamic array elements keep adjacent literal keys", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-comparisons-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "component.ts");
+  await writeFile(file, [
+    "translateService.get(['TITLE', balance as number <= 0 ? debit : credit, 'HELP']);",
+    "translateService.get([n < 3 && first || second, 'COUNT', m > (limit - 1) ? on : off]);",
+    "translateService.get([makeKey<'en', 'OMIT', 'KEY'>(), 'AFTER']);",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["TITLE", "HELP", "COUNT", "AFTER"]);
+});
+
+test("recognizes iteration after a microsyntax separator and after a commented clause", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-iteration-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "<span *ngFor=\"let item; of 'ITEMS' | translate\"></span>",
+    "<span *ngFor=\"let item, of ('OPTIONS') | translate\"></span>",
+    "@for (item of items // note\n; track item.id || translateService.instant('UNKNOWN')) {}",
+    "@for (item of translateService.get('A;B') // ignore translateService.get('IGNORE')\n; track translateService.instant('ROW')) {}",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["ITEMS", "OPTIONS", "UNKNOWN", "A;B", "ROW"]);
+});
+
+test("deep JavaScript expression chains preserve call order without recursive traversal", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-deep-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "bundle.js");
+  await writeFile(file, "translateService.get('FIRST')," + "fn(),".repeat(15000) + "translateService.get('LAST');");
+  assert.deepEqual(parseFile(file), ["FIRST", "LAST"]);
+});

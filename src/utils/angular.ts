@@ -107,9 +107,17 @@ function expressionEnd(source: string, start: number, delimiter: '}}' | ')' | ';
     } else if (character === "'" || character === '"' || character === '`') {
       quote = character;
       canStartRegex = false;
-    } else if (depth === 0 && character === delimiter[0] && source.startsWith(delimiter, index)) {
+    } else if (depth === 0 && ((delimiter === ')' && character === ';') ||
+               (character === delimiter[0] && source.startsWith(delimiter, index)))) {
       return index;
     } else if (source.startsWith('//', index)) {
+      // Angular splits block parameters before it strips comments. Keep
+      // balancing parentheses in the comment until the parameter ends.
+      if (delimiter === ')') {
+        index++;
+        canStartRegex = false;
+        continue;
+      }
       // Angular comments run to the expression delimiter, even across newlines.
       const end = source.indexOf(delimiter, index + 2);
       return end === -1 ? source.length : end;
@@ -168,13 +176,18 @@ export function extractAngularExpressions(source: string): string[] {
         index++;
         continue;
       }
-      const start = block.lastIndex;
+      let start = block.lastIndex;
       if (source[start - 1] === '{') {
         index = start;
         continue;
       }
       const delimiter = source[start - 1] === '=' ? ';' : ')';
-      const end = expressionEnd(source, start, delimiter);
+      let end = expressionEnd(source, start, delimiter);
+      while (delimiter === ')' && source[end] === ';') {
+        expressions.push(source.slice(start, end));
+        start = end + 1;
+        end = expressionEnd(source, start, delimiter);
+      }
       if (end < source.length || delimiter === ';') expressions.push(source.slice(start, end));
       index = end + 1;
       if (delimiter === ')') {

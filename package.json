@@ -43,13 +43,13 @@
   },
   "homepage": "https://github.com/FranciscoKnebel/ngx-translate-check#readme",
   "dependencies": {
-    "commander": "15.1.0"
+    "commander": "15.1.0",
+    "typescript": "6.0.3"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/node": "24.19.5",
     "eslint": "10.17.0",
-    "typescript": "6.0.3",
     "typescript-eslint": "8.77.0"
   }
 }
