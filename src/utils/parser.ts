@@ -15,7 +15,10 @@ function afterGroup(tokens: Token[], start: number, open: string, close: string)
   let depth = 0;
   for (let index = start; index < tokens.length; index++) {
     if (isPunctuation(tokens[index], open)) depth++;
-    if (isPunctuation(tokens[index], close) && --depth === 0) return index + 1;
+    // The arrow in a function type does not close a type argument list.
+    if (!isPunctuation(tokens[index], close)) continue;
+    if (close === '>' && isPunctuation(tokens[index - 1], '=')) continue;
+    if (--depth === 0) return index + 1;
   }
   return tokens.length;
 }
@@ -104,6 +107,7 @@ function collectArgument(tokens: Token[], start: number, keys: string[], closing
   if (closing === ']' || !isPunctuation(argument, '[')) return;
 
   const elements: string[] = [];
+  const possibleGenerics: number[] = [];
   let depth = 0;
   for (let cursor = index + 1; cursor < tokens.length; cursor++) {
     const token = tokens[cursor];
@@ -116,9 +120,26 @@ function collectArgument(tokens: Token[], start: number, keys: string[], closing
     if (depth === 0 && (cursor === index + 1 || isPunctuation(tokens[cursor - 1], ','))) {
       collectArgument(tokens, cursor, elements, ']');
     }
+    // Commas inside a type assertion separate type arguments, not array elements.
+    if (depth === 0 && token.type === 'identifier' && (token.value === 'as' || token.value === 'satisfies')) {
+      cursor = afterAssertions(tokens, cursor) - 1;
+      continue;
+    }
     if (token.type === 'template-open') depth++;
     if (token.type === 'template-close') depth--;
     if (token.type !== 'punctuator') continue;
+    // A '<' can also be a comparison. Only discard candidate keys when a
+    // matching '>' confirms a generic call like makeKey<A, 'B', C>().
+    if (depth === 0) {
+      if (token.value === '<' && tokens[cursor - 1].type === 'identifier') {
+        possibleGenerics.push(elements.length);
+      } else if (token.value === '?' || token.value === ':') {
+        possibleGenerics.length = 0;
+      } else if (token.value === '>' && !isPunctuation(tokens[cursor - 1], '=')) {
+        const count = possibleGenerics.pop();
+        if (count !== undefined && isPunctuation(tokens[cursor + 1], '(')) elements.length = count;
+      }
+    }
     if ('[({'.includes(token.value)) depth++;
     if ('])}'.includes(token.value)) depth--;
   }
@@ -143,7 +164,8 @@ function isPipeArgument(tokens: Token[], colon: number): boolean {
     // Match complete ternaries in an earlier argument before deciding
     // whether the current colon introduces a ternary's false branch.
     if (op === ':') unmatchedColons++;
-    if (op === '?' && !isPunctuation(tokens[index + 1], '.') &&
+    const optionalChain = isPunctuation(tokens[index + 1], '.') && !/^\d$/.test(tokens[index + 2]?.value);
+    if (op === '?' && !optionalChain &&
         !isPunctuation(tokens[index + 1], '?') && !isPunctuation(tokens[index - 1], '?')) {
       if (unmatchedColons === 0) return false;
       unmatchedColons--;
@@ -168,7 +190,11 @@ function isPipeLiteral(tokens: Token[], index: number): boolean {
   // Reject suffixes of expressions like prefix + '.TITLE' | translate.
   const before = tokens[left];
   if (!before || before.type === 'template-open') return true;
-  if (before.type === 'identifier') return before.value === 'of';
+  if (before.type === 'identifier') {
+    // Only an iteration clause (item of expr or let item of expr) introduces a pipe input.
+    return before.value === 'of' && tokens[left - 1]?.type === 'identifier' &&
+      (left === 1 || (tokens[left - 2]?.type === 'identifier' && tokens[left - 2].value === 'let'));
+  }
   if (before.type !== 'punctuator') return false;
   if (before.value === '?') return !isPunctuation(tokens[left - 1], '?');
   if (before.value === ':') return !isPipeArgument(tokens, left);

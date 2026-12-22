@@ -318,3 +318,60 @@ test("accepts imported and multiline union types without counting runtime fragme
   ].join("\n"));
   assert.deepEqual(parseFile(file), ["TITLE", "SAVE", "PAGE.TITLE"]);
 });
+
+test("distinguishes a block opening brace from an adjacent interpolation", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-compact-blocks-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "@if (ok) {{{ 'A' | translate }}!} @else {{{ 'B' | translate }}!}",
+    "@for (item of items; track item) {{{ 'ITEM' | translate }}!} @empty {{{ 'EMPTY' | translate }}!}",
+    "@switch (theme) {@case ('dark') {{{ 'DARK' | translate }}!} @default {{{ 'DEFAULT' | translate }}!}}",
+    "@defer {{{ 'CONTENT' | translate }}!} @placeholder {{{ 'WAIT' | translate }}!}",
+    "{{{title: 'OBJECT' | translate}.title}} {{ 'NEXT' | translate }}",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), [
+    "A", "B", "ITEM", "EMPTY", "DARK", "DEFAULT", "CONTENT", "WAIT", "OBJECT", "NEXT",
+  ]);
+});
+
+test("Angular comments last to the end of the expression across line breaks", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-multiline-comments-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "{{ name // note\n it's local }} {{ 'AFTER' | translate }}",
+    "{{ name // note\n + translateService.get('IGNORED') }}",
+    "<div [title]=\"label // note\n + translateService.get('ALSO_IGNORED')\">{{ 'TITLE' | translate }}</div>",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["AFTER", "TITLE"]);
+});
+
+test("distinguishes iteration, method calls and leading-dot decimals in pipe inputs", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-pipe-context-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "{{ displayNames.of('en') | translate }} {{ of('fr') | translate }}",
+    "@for (item of ('ITEMS') | translate; track item) {}",
+    "<span *ngFor=\"let item of 'LIST' | translate\"></span>",
+    "{{ value | format:flag ? .5 : 'DECIMAL' | translate }}",
+    "{{ value | format:options?.name:'de' | translate }}",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["ITEMS", "LIST", "DECIMAL"]);
+});
+
+test("type arguments cannot close on an arrow or supply array keys", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-type-arguments-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "component.ts");
+  await writeFile(file, [
+    "translateService.instant('TITLE' satisfies keyof ReturnType<() => typeof keys>);",
+    "translateService.get<ReturnType<() => string>>('CALL');",
+    "translateService.get(['en.PAGE.SAVE' satisfies KeyFor<'en', 'PAGE', 'SAVE'>, 'AFTER']);",
+    "translateService.get([dynamic as KeyFor<'en', 'HIDDEN', 'KEY'>, 'END']);",
+    "translateService.get([makeKey<'en', 'OMIT', 'KEY'>(), 'LAST']);",
+    "translateService.get([a < b ? x : y, 'BETWEEN', c > (d) ? x : y]);",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["TITLE", "CALL", "en.PAGE.SAVE", "AFTER", "END", "LAST", "BETWEEN"]);
+});

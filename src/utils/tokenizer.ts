@@ -253,6 +253,7 @@ export function tokenizeCode(source: string, stringEscapeMode: 'javascript' | 'a
       if (/\s/.test(character)) {
         index++;
       } else if (character === '/' && nextCharacter === '/') {
+        if (stringEscapeMode === 'angular') return source.length;
         index += 2;
         while (index < source.length && source[index] !== '\n' && source[index] !== '\r') index++;
       } else if (source.startsWith('<!--', index)) {

@@ -110,11 +110,9 @@ function expressionEnd(source: string, start: number, delimiter: '}}' | ')' | ';
     } else if (depth === 0 && character === delimiter[0] && source.startsWith(delimiter, index)) {
       return index;
     } else if (source.startsWith('//', index)) {
-      // Angular closes the enclosing expression even after a trailing comment.
-      while (index < source.length && source[index] !== '\n' && source[index] !== '\r') {
-        if (depth === 0 && source.startsWith(delimiter, index)) return index;
-        index++;
-      }
+      // Angular comments run to the expression delimiter, even across newlines.
+      const end = source.indexOf(delimiter, index + 2);
+      return end === -1 ? source.length : end;
     } else if (source.startsWith('/*', index)) {
       const end = source.indexOf('*/', index + 2);
       if (end === -1) return source.length;
@@ -144,7 +142,7 @@ function collectInterpolations(value: string, expressions: string[]): void {
 
 export function extractAngularExpressions(source: string): string[] {
   const expressions: string[] = [];
-  const block = /@(?:(?:if|for|switch|case|else\s+if)\s*\(|let\s+[\w$]+\s*=\s*)/y;
+  const block = /@(?:(?:if|for|switch|case|else(?:\s+if)?|empty|default|defer|placeholder|loading|error)\s*[({]|let\s+[\w$]+\s*=)/y;
   let index = 0;
   while (index < source.length) {
     if (source.startsWith('<!--', index)) {
@@ -171,10 +169,19 @@ export function extractAngularExpressions(source: string): string[] {
         continue;
       }
       const start = block.lastIndex;
-      const delimiter = source.startsWith('@let', index) ? ';' : ')';
+      if (source[start - 1] === '{') {
+        index = start;
+        continue;
+      }
+      const delimiter = source[start - 1] === '=' ? ';' : ')';
       const end = expressionEnd(source, start, delimiter);
       if (end < source.length || delimiter === ';') expressions.push(source.slice(start, end));
       index = end + 1;
+      if (delimiter === ')') {
+        // In @if (ok) {{{ ... }}} the first brace opens the block.
+        while (index < source.length && /\s/.test(source[index])) index++;
+        if (source[index] === '{') index++;
+      }
     } else {
       index++;
     }
