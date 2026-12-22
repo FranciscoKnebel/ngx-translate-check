@@ -111,15 +111,15 @@ function isRelationalOperator(token: Token): boolean {
   return token.type === 'identifier' && (token.value === 'in' || token.value === 'instanceof');
 }
 
-// After a pipe name, separator or declaration, the next name starts a binding.
 // An operand can still take a tagged template or a relational operator.
-type DirectiveTail = 'incomplete' | 'operand' | 'binding';
+// A pipe name can take an alias. A separator or declaration starts a new binding.
+type DirectiveTail = 'incomplete' | 'operand' | 'pipe' | 'binding';
 
 function directiveTail(tokens: Token[], index: number, previous: DirectiveTail): DirectiveTail {
   const token = tokens[index];
   if (token.type === 'identifier') {
     if (isPunctuation(tokens[index - 1], '.')) return 'operand';
-    if (isPunctuation(tokens[index - 1], '|') && !isPunctuation(tokens[index - 2], '|')) return 'binding';
+    if (isPunctuation(tokens[index - 1], '|') && !isPunctuation(tokens[index - 2], '|')) return 'pipe';
     // Angular also accepts "in" as a value where it expects an operand.
     if (previous === 'operand' && isRelationalOperator(token)) return 'incomplete';
     if (token.value === 'typeof' || token.value === 'void') return 'incomplete';
@@ -157,9 +157,12 @@ function directiveInputs(tokens: Token[]): Token[][] {
     if (depth !== 0) continue;
 
     const separator = isPunctuation(token, ';') || isPunctuation(token, ',');
-    const declaration = token.type === 'identifier' && (token.value === 'let' || token.value === 'as');
+    // In "item as row" the keyword introduces an alias. In "item; as: value"
+    // it names the directive input, just like any other binding key.
+    const declaration: boolean = token.type === 'identifier' &&
+      (token.value === 'let' || (token.value === 'as' && tail !== 'binding'));
     const binding = isBindingName(token) && (
-      tail === 'binding' || (index === start && declaration) ||
+      tail === 'binding' || tail === 'pipe' || (index === start && declaration) ||
       (tail === 'operand' && token.type !== 'template' && !isRelationalOperator(token))
     );
     if (!separator && !binding) {

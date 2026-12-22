@@ -603,6 +603,23 @@ test("structural binding names accept backticks where an expression cannot conti
   assert.deepEqual(parseFile(file), ["PROFILE", "ROWS", "ITEMS", "LABEL", "ASYNC", "OPTIONS", "TAGGED"]);
 });
 
+test("as can name an input after a separator or declaration and alias a preceding expression", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-binding-alias-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "<div *render=\"item; as: `TITLE` | translate\"></div>",
+    "<div *render=\"item; as: `h2` context translateService.instant('SAVE')\"></div>",
+    "<div *render=\"item; as: `h2` context lookup('language') | translate\"></div>",
+    "<div *render=\"item, as `CAPTION` | translate\"></div>",
+    "<div *render=\"let row as `ROWS` | translate\"></div>",
+    "<div *render=\"item as row as: `ITEM` | translate\"></div>",
+    "<div *render=\"item | async as alias from `NAME` | translate\"></div>",
+    "<div *render=\"let row; index as i as: 'LABEL' | translate\"></div>",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["TITLE", "SAVE", "CAPTION", "ROWS", "ITEM", "NAME", "LABEL"]);
+});
+
 test("operator-like properties and numeric literals can end structural directive inputs", async (context) => {
   const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-binding-values-"));
   context.after(() => rm(directory, { recursive: true, force: true }));
