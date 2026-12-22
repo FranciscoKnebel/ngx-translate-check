@@ -36,15 +36,25 @@ function serviceArgument(tokens: Token[], index: number, path: string[]): number
   if (isPunctuation(tokens[index], '(')) return index + 1;
 }
 
-function endsArgument(tokens: Token[], index: number, closing: string, parentheses = 0): boolean {
-  // Preserve literal keys with simple type assertions such as 'SAVE' as const.
-  if (tokens[index]?.type === 'identifier' && tokens[index].value === 'as' &&
-      tokens[index + 1]?.type === 'identifier') {
-    index += 2;
+// A type assertion can follow the literal or the parentheses around it.
+function afterAssertions(tokens: Token[], index: number): number {
+  while (tokens[index]?.type === 'identifier' && ['as', 'satisfies'].includes(tokens[index].value)) {
+    index++;
+    if (tokens[index]?.value === 'readonly') index++;
+    if (tokens[index]?.type !== 'identifier' && tokens[index]?.type !== 'string') break;
+    index++;
+    while (isPunctuation(tokens[index], '.') && tokens[index + 1]?.type === 'identifier') index += 2;
+    index = afterTypeArguments(tokens, index);
+    while (isPunctuation(tokens[index], '[') && isPunctuation(tokens[index + 1], ']')) index += 2;
   }
+  return index;
+}
+
+function endsArgument(tokens: Token[], index: number, closing: string, parentheses = 0): boolean {
+  index = afterAssertions(tokens, index);
   while (parentheses-- > 0) {
     if (!isPunctuation(tokens[index], ')')) return false;
-    index++;
+    index = afterAssertions(tokens, index + 1);
   }
   return isPunctuation(tokens[index], ',') || isPunctuation(tokens[index], closing);
 }
@@ -92,8 +102,11 @@ function isPipeLiteral(tokens: Token[], index: number): boolean {
 
   // Reject suffixes of expressions like prefix + '.TITLE' | translate.
   const before = tokens[left];
-  return !before || (before.type === 'punctuator' && '([{:?,=;'.includes(before.value)) ||
-    (before.type === 'identifier' && before.value === 'of');
+  if (!before) return true;
+  if (before.type === 'identifier') return before.value === 'of';
+  if (before.type !== 'punctuator') return false;
+  if (before.value === '?') return !isPunctuation(tokens[left - 1], '?');
+  return '([{:;,'.includes(before.value);
 }
 
 function collectTemplate(template: string, servicePath: string[], keys: string[]): void {

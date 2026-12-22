@@ -51,7 +51,7 @@ A report for a project scanned from `.` might look like this.
 }
 ~~~
 
-Each occurrence adds a file path, so a file may appear more than once. Nested translations become dotted keys and array entries use numeric indexes. An empty translation file containing `{}` stays in the report.
+Each occurrence adds a file path, so a file may appear more than once. Nested translations become dotted keys and array entries use numeric indexes. A null value counts as missing, while an empty string counts as defined. A translation file containing `{}` stays in the report.
 
 ### Compare languages
 

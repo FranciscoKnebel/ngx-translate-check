@@ -146,3 +146,42 @@ test("keeps Angular expression boundaries and quoted delimiters intact", async (
   assert.deepEqual(parseFile(html).sort(),
     ["BEFORE}}AFTER", "TXT;KEY", "A)B", "OK", "ATTRIBUTE}}", "YES", "NO"].sort());
 });
+
+test("respects type assertions while rejecting concatenated keys", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-types-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "typed.ts");
+  await writeFile(file, [
+    "translateService.get(['A', 'B'] as string[]);",
+    "translateService.get('SAVE' satisfies TranslationKey);",
+    "translateService.instant('CANCEL' as Messages.TranslationKey);",
+    "translateService.get((['ARRAY'] as const) satisfies readonly string[]);",
+    "translateService.get('PREFIX' as string + code);",
+    "translateService.get(['X' as string + code, 'VALID' satisfies Messages.Key]);",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["A", "B", "SAVE", "CANCEL", "ARRAY", "VALID"]);
+});
+
+test("recognizes encoded quotes when finding Angular expression boundaries", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-entities-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const html = join(directory, "page.html");
+  await writeFile(html, [
+    "{{ &quot;https://wiki&quot; | translate }} {{ 'NEXT' | translate }}",
+    "{{ &#34;A(B&#34; | translate }}",
+    "@let x = &apos;A;B&apos; | translate;",
+    "@if (translateService.instant(&#x22;A)B&#x22;)) { }",
+    "{{ fallback ?? 'DYNAMIC' | translate }}",
+    "{{ status === 'valid' | translate }}",
+    "{{ show ? 'SHOW' | translate : 'HIDE' | translate }}",
+  ].join("\n"));
+  assert.deepEqual(parseFile(html), ["https://wiki", "NEXT", "A(B", "A;B", "A)B", "SHOW", "HIDE"]);
+});
+
+test("null translations are missing and empty strings are present", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-null-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "en.json");
+  await writeFile(file, '{"SAVE":null,"OK":"","LIST":["One",null,"Three"]}');
+  assert.deepEqual({ ...await parseTranslation(file) }, { OK: "", "LIST.0": "One", "LIST.2": "Three" });
+});

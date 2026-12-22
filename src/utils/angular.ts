@@ -74,32 +74,44 @@ function extractExpressionsFromTag(tag: string): string[] {
   return expressions;
 }
 
-function decodeHtmlEntities(source: string): string {
-  const entityTable: Record<string, string> = namedEntities;
-  return source.replace(/&(#(?:[xX][\da-fA-F]+|\d+)|[A-Za-z][A-Za-z0-9]+);/g, (entity, reference: string) => {
-    if (reference[0] !== '#') return Object.hasOwn(entityTable, reference)
-      ? entityTable[reference]
-      : entity;
+const entityPattern = /&(#(?:[xX][\da-fA-F]+|\d+)|[A-Za-z][A-Za-z0-9]+);/g;
+const entityTable: Record<string, string> = namedEntities;
 
-    const isHexadecimal = reference[1] === 'x' || reference[1] === 'X';
-    const codePoint = parseInt(reference.slice(isHexadecimal ? 2 : 1), isHexadecimal ? 16 : 10);
-    if (codePoint > 0x10ffff) return entity;
-    return String.fromCodePoint(codePoint);
-  });
+function decodeEntity(entity: string, reference: string): string {
+  if (reference[0] !== '#') return Object.hasOwn(entityTable, reference) ? entityTable[reference] : entity;
+
+  const hex = reference[1] === 'x' || reference[1] === 'X';
+  const codePoint = parseInt(reference.slice(hex ? 2 : 1), hex ? 16 : 10);
+  return codePoint > 0x10ffff ? entity : String.fromCodePoint(codePoint);
 }
 
-// An Angular expression may contain its own delimiter in a string, a comment
-// or a nested expression. Return the position of the outer delimiter.
+// Read encoded quotes while tracking string boundaries, but retain offsets
+// in the original HTML so an entity's semicolon never terminates an @let.
+const entityAt = new RegExp(entityPattern.source, 'y');
+
 function expressionEnd(source: string, start: number, delimiter: '}}' | ')' | ';'): number {
   let depth = 0;
+  let quote = '';
+  let escaped = false;
   for (let index = start; index < source.length; index++) {
-    const character = source[index];
-    if (depth === 0 && source.startsWith(delimiter, index)) return index;
-
-    if (character === "'" || character === '"' || character === '`') {
-      while (++index < source.length && source[index] !== character) {
-        if (source[index] === '\\') index++;
+    let character = source[index];
+    if (character === '&') {
+      entityAt.lastIndex = index;
+      const entity = entityAt.exec(source);
+      if (entity) {
+        character = decodeEntity(entity[0], entity[1]);
+        index = entityAt.lastIndex - 1;
       }
+    }
+
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (character === '\\') escaped = true;
+      else if (character === quote) quote = '';
+    } else if (character === "'" || character === '"' || character === '`') {
+      quote = character;
+    } else if (depth === 0 && character === delimiter[0] && source.startsWith(delimiter, index)) {
+      return index;
     } else if (source.startsWith('//', index)) {
       while (index < source.length && source[index] !== '\n' && source[index] !== '\r') index++;
     } else if (source.startsWith('/*', index)) {
@@ -163,5 +175,5 @@ export function extractAngularExpressions(source: string): string[] {
     }
   }
 
-  return expressions.map(expression => decodeHtmlEntities(expression.replace(/\r\n?/g, '\n')));
+  return expressions.map(expression => expression.replace(/\r\n?/g, '\n').replace(entityPattern, decodeEntity));
 }

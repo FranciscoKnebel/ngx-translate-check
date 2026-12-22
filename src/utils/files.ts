@@ -110,6 +110,7 @@ function flattenValue(
   propertyName: string,
   result: Record<string, unknown>,
 ): void {
+  if (value === null) return;
   if (isRecord(value)) {
     flattenObject(value, propertyName, result);
     return;
@@ -149,6 +150,11 @@ export async function readFilesOutput(fileName: string): Promise<FilesOutput> {
     throw new Error("Invalid JSON report: " + fileName, { cause: error });
   }
 
+  assertFilesOutput(parsed, fileName);
+  return parsed;
+}
+
+function assertFilesOutput(parsed: unknown, fileName: string): asserts parsed is FilesOutput {
   if (!isRecord(parsed) || !isRecord(parsed.input) || !isRecord(parsed.translations)) {
     throw new Error("Report must contain input and translations objects: " + fileName);
   }
@@ -164,8 +170,6 @@ export async function readFilesOutput(fileName: string): Promise<FilesOutput> {
       throw new Error("Invalid translation counts for " + language + " in report: " + fileName);
     }
   }
-
-  return parsed as unknown as FilesOutput;
 }
 
 function isCount(value: unknown): value is number {

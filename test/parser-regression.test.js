@@ -5,56 +5,56 @@ import path from 'node:path';
 import test from 'node:test';
 import { parseFile } from '../dist/utils/parser.js';
 
-test('preserves parser regressions from the 1.x main branch', () => {
-const testDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'ngx-translate-check-'));
-const testFile = path.join(testDirectory, 'example.ts');
-const htmlFile = path.join(testDirectory, 'template.html');
-const fixture = [
-  "this.translateService.instant('ERROR_UNKNOWN');",
-  "this.translateService.instant('errors/http:404');",
-  "this.translateService.get(['ARRAY', ']', 'B', '[', 'C', '{', 'D', '(', 'E']);",
-  "this.translateService.instant('QUOTE\\'KEY');",
-  "this.translateService.instant('UNICODE\\u002fKEY');",
-  "this.translateService.get(['ARRAY\\x2fESCAPE']);",
-  "this.translateService.instant('OCTAL\\141B');",
-  "this.translateService.instant('BACKTRACK\\777KEY');",
-  "this.translateService.get(['NULL\\08ARRAY']);",
-  "this.translateService.get(`TEMPLATE\\u002fKEY`);",
-  "this.translateService.get('CRLF\\\r\nKEY');",
-  "this.translateService.get(`TEMPLATE\r\nKEY`);",
-  'this.i18n.get(',
-  '  "PROFILE.TITLE",',
-  '  params',
-  ');',
-  "this.i18n.stream('STATUS.ACTIVE');",
-  "this.i18n.getStreamOnTranslationChange('WELCOME');",
-  "this.i18n.get(`STATIC.TEMPLATE`);",
-  "this.i18n.get(['ARRAY.ONE', `ARRAY.TWO`]);",
-  "this.i18n.get<string>('GENERIC.KEY');",
-  "this.translateService.get<'\\x3e'>('GENERIC.ESCAPED_CLOSING');",
-  "this.translateService.get<'\\x3c'>('GENERIC.ESCAPED_OPENING');",
-  "this.i18n?.instant('OPTIONAL.KEY');",
-  "this.i18n!.get('ASSERTED.KEY');",
-  "if (condition) /i18n.get('REGEX.CONTENT')/.test(source);",
-  "if ('\\x29') /i18n.get('REGEX.STRING_PARENTHESIS')/.test(source);",
-  "if (condition) { } else /i18n.get('REGEX.ELSE')/.test(source);",
-  "do /i18n.get('REGEX.DO')/.test(source); while (condition);",
-  'const component = { template: `<span>{{ this.i18n.instant("INLINE.KEY") }}</span>` };',
-  "this.translateService.get(`DEFAULT.TEMPLATE`);",
-  "this.translateService.get(['DEFAULT.ARRAY.ONE', `DEFAULT.ARRAY.TWO`, 'errors/http:405']);",
-  "// this.i18n.get('COMMENT.LINE');",
-  "/* this.i18n.get('COMMENT.BLOCK'); */",
-  "const example = \"this.i18n.get('STRING.CONTENT')\";",
-  "const templateExample = `this.i18n.get('TEMPLATE.CONTENT')`;",
-  'this.i18n.get(`DYNAMIC.${locale}`);',
-  "const label = 'BUTTON.SAVE'",
-  "const pipeExample = \"'STRING.PIPE' | translate\";",
-  '  |',
-  '  translate;',
-  "otherService.instant('NOT_A_TRANSLATION');"
-].join('\n');
+test('preserves TypeScript and Angular extraction from the 1.x branch', (context) => {
+  const testDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'ngx-translate-check-'));
+  context.after(() => fs.rmSync(testDirectory, { recursive: true, force: true }));
+  const testFile = path.join(testDirectory, 'example.ts');
+  const htmlFile = path.join(testDirectory, 'template.html');
+  const fixture = [
+    "this.translateService.instant('ERROR_UNKNOWN');",
+    "this.translateService.instant('errors/http:404');",
+    "this.translateService.get(['ARRAY', ']', 'B', '[', 'C', '{', 'D', '(', 'E']);",
+    "this.translateService.instant('QUOTE\\'KEY');",
+    "this.translateService.instant('UNICODE\\u002fKEY');",
+    "this.translateService.get(['ARRAY\\x2fESCAPE']);",
+    "this.translateService.instant('OCTAL\\141B');",
+    "this.translateService.instant('BACKTRACK\\777KEY');",
+    "this.translateService.get(['NULL\\08ARRAY']);",
+    "this.translateService.get(`TEMPLATE\\u002fKEY`);",
+    "this.translateService.get('CRLF\\\r\nKEY');",
+    "this.translateService.get(`TEMPLATE\r\nKEY`);",
+    'this.i18n.get(',
+    '  "PROFILE.TITLE",',
+    '  params',
+    ');',
+    "this.i18n.stream('STATUS.ACTIVE');",
+    "this.i18n.getStreamOnTranslationChange('WELCOME');",
+    "this.i18n.get(`STATIC.TEMPLATE`);",
+    "this.i18n.get(['ARRAY.ONE', `ARRAY.TWO`]);",
+    "this.i18n.get<string>('GENERIC.KEY');",
+    "this.translateService.get<'\\x3e'>('GENERIC.ESCAPED_CLOSING');",
+    "this.translateService.get<'\\x3c'>('GENERIC.ESCAPED_OPENING');",
+    "this.i18n?.instant('OPTIONAL.KEY');",
+    "this.i18n!.get('ASSERTED.KEY');",
+    "if (condition) /i18n.get('REGEX.CONTENT')/.test(source);",
+    "if ('\\x29') /i18n.get('REGEX.STRING_PARENTHESIS')/.test(source);",
+    "if (condition) { } else /i18n.get('REGEX.ELSE')/.test(source);",
+    "do /i18n.get('REGEX.DO')/.test(source); while (condition);",
+    'const component = { template: `<span>{{ this.i18n.instant("INLINE.KEY") }}</span>` };',
+    "this.translateService.get(`DEFAULT.TEMPLATE`);",
+    "this.translateService.get(['DEFAULT.ARRAY.ONE', `DEFAULT.ARRAY.TWO`, 'errors/http:405']);",
+    "// this.i18n.get('COMMENT.LINE');",
+    "/* this.i18n.get('COMMENT.BLOCK'); */",
+    "const example = \"this.i18n.get('STRING.CONTENT')\";",
+    "const templateExample = `this.i18n.get('TEMPLATE.CONTENT')`;",
+    'this.i18n.get(`DYNAMIC.${locale}`);',
+    "const label = 'BUTTON.SAVE'",
+    "const pipeExample = \"'STRING.PIPE' | translate\";",
+    '  |',
+    '  translate;',
+    "otherService.instant('NOT_A_TRANSLATION');"
+  ].join('\n');
 
-try {
   fs.writeFileSync(testFile, fixture);
   assert.deepStrictEqual(
     parseFile(testFile, 'i18n').sort(),
@@ -135,8 +135,5 @@ try {
 
   fs.writeFileSync(htmlFile, `<button [title]="translateService.instant('A&amp;B')"></button>`);
   assert.deepStrictEqual(parseFile(htmlFile), ['A&B']);
-} finally {
-  fs.rmSync(testDirectory, { recursive: true, force: true });
-}
 });
 
