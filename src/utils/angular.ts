@@ -2,6 +2,11 @@ import { regexPrefixes, skipRegularExpression } from './tokenizer.js';
 // Generated from Angular's WHATWG named-entity table, including its ngsp extension.
 import namedEntities from './htmlEntities.json' with { type: 'json' };
 
+export interface AngularExpression {
+  text: string;
+  kind: 'binding' | 'microsyntax' | 'for';
+}
+
 function findHtmlTagEnd(source: string, start: number): number {
   let quote: string | null = null;
 
@@ -21,8 +26,8 @@ function findHtmlTagEnd(source: string, start: number): number {
   return source.length - 1;
 }
 
-function extractExpressionsFromTag(tag: string): string[] {
-  const expressions: string[] = [];
+function extractExpressionsFromTag(tag: string): AngularExpression[] {
+  const expressions: AngularExpression[] = [];
   let index = 1;
 
   if (tag[index] === '/') return expressions;
@@ -60,7 +65,7 @@ function extractExpressionsFromTag(tag: string): string[] {
 
     const isAngularBinding = /^(?:\[\([^)]*\)\]|\[[^\]]+\]|\([^)]*\)|\*[\w-]+|bind-[\w-]+|on-[\w-]+)$/.test(name);
     if (isAngularBinding) {
-      expressions.push(value);
+      expressions.push({ text: value, kind: name.startsWith('*') ? 'microsyntax' : 'binding' });
     } else {
       collectInterpolations(value, expressions);
     }
@@ -89,6 +94,7 @@ function expressionEnd(source: string, start: number, delimiter: '}}' | ')' | ';
   let quote = '';
   let escaped = false;
   let canStartRegex = true;
+  let inParameterComment = false;
   for (let index = start; index < source.length; index++) {
     let character = source[index];
     if (character === '&') {
@@ -110,12 +116,17 @@ function expressionEnd(source: string, start: number, delimiter: '}}' | ')' | ';
     } else if (depth === 0 && ((delimiter === ')' && character === ';') ||
                (character === delimiter[0] && source.startsWith(delimiter, index)))) {
       return index;
+    } else if (inParameterComment) {
+      // Angular still balances parentheses and quoted text in a block
+      // parameter comment. Slashes and brackets are ordinary text here.
+      if (character === '(') depth++;
+      if (character === ')') depth--;
+      if (character === '\\') index++;
     } else if (source.startsWith('//', index)) {
-      // Angular splits block parameters before it strips comments. Keep
-      // balancing parentheses in the comment until the parameter ends.
+      // Angular splits block parameters before it strips comments.
       if (delimiter === ')') {
         index++;
-        canStartRegex = false;
+        inParameterComment = true;
         continue;
       }
       // Angular comments run to the expression delimiter, even across newlines.
@@ -138,18 +149,18 @@ function expressionEnd(source: string, start: number, delimiter: '}}' | ')' | ';
   return source.length;
 }
 
-function collectInterpolations(value: string, expressions: string[]): void {
+function collectInterpolations(value: string, expressions: AngularExpression[]): void {
   let index = value.indexOf('{{');
   while (index !== -1) {
     const end = expressionEnd(value, index + 2, '}}');
     if (end === value.length) break;
-    expressions.push(value.slice(index + 2, end));
+    expressions.push({ text: value.slice(index + 2, end), kind: 'binding' });
     index = value.indexOf('{{', end + 2);
   }
 }
 
-export function extractAngularExpressions(source: string): string[] {
-  const expressions: string[] = [];
+export function extractAngularExpressions(source: string): AngularExpression[] {
+  const expressions: AngularExpression[] = [];
   const block = /@(?:(?:if|for|switch|case|else(?:\s+if)?|empty|default|defer|placeholder|loading|error)\s*[({]|let\s+[\w$]+\s*=)/y;
   let index = 0;
   while (index < source.length) {
@@ -168,7 +179,7 @@ export function extractAngularExpressions(source: string): string[] {
     } else if (source.startsWith('{{', index)) {
       const end = expressionEnd(source, index + 2, '}}');
       if (end === source.length) break;
-      expressions.push(source.slice(index + 2, end));
+      expressions.push({ text: source.slice(index + 2, end), kind: 'binding' });
       index = end + 2;
     } else if (source[index] === '@') {
       block.lastIndex = index;
@@ -182,13 +193,14 @@ export function extractAngularExpressions(source: string): string[] {
         continue;
       }
       const delimiter = source[start - 1] === '=' ? ';' : ')';
-      let end = expressionEnd(source, start, delimiter);
-      while (delimiter === ')' && source[end] === ';') {
-        expressions.push(source.slice(start, end));
-        start = end + 1;
+      let kind: AngularExpression['kind'] = source.startsWith('@for', index) ? 'for' : 'binding';
+      let end: number;
+      do {
         end = expressionEnd(source, start, delimiter);
-      }
-      if (end < source.length || delimiter === ';') expressions.push(source.slice(start, end));
+        if (end < source.length || delimiter === ';') expressions.push({ text: source.slice(start, end), kind });
+        start = end + 1;
+        kind = 'binding';
+      } while (delimiter === ')' && source[end] === ';');
       index = end + 1;
       if (delimiter === ')') {
         // In @if (ok) {{{ ... }}} the first brace opens the block.
@@ -200,5 +212,8 @@ export function extractAngularExpressions(source: string): string[] {
     }
   }
 
-  return expressions.map(expression => expression.replace(/\r\n?/g, '\n').replace(entityPattern, decodeEntity));
+  for (const expression of expressions) {
+    expression.text = expression.text.replace(/\r\n?/g, '\n').replace(entityPattern, decodeEntity);
+  }
+  return expressions;
 }

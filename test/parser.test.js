@@ -408,3 +408,71 @@ test("deep JavaScript expression chains preserve call order without recursive tr
   await writeFile(file, "translateService.get('FIRST')," + "fn(),".repeat(15000) + "translateService.get('LAST');");
   assert.deepEqual(parseFile(file), ["FIRST", "LAST"]);
 });
+
+test("paths and punctuation in block comments cannot hide later template keys", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-comment-paths-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "@if (user // path: /users) { {{ 'PROFILE' | translate }} }",
+    "{{ 'HELP' | translate }}",
+    "@for (item of items // example: /items (old)\n; track translateService.instant('ROW')) {}",
+    "@if (items // status: [open) { {{ 'OPEN' | translate }} }",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["PROFILE", "HELP", "ROW", "OPEN"]);
+});
+
+test("only a top-level iteration clause introduces a translated iterable", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-loop-inputs-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "<li *ngFor=\"let i = index; let row of 'ROWS' | translate\"></li>",
+    "<li *ngFor=\"let item of combine(rows, of('en') | translate)\"></li>",
+    "<li *ngFor=\"let item; index as i; of ('MORE') | translate\"></li>",
+    "<li *ngFor=\"let item of [items, of('fr') | translate]\"></li>",
+    "<li *ngFor=\"let row = $implicit of 'DEFAULTS' | translate\"></li>",
+    "@for ((item of 'ITERABLE' | translate); track item) {}",
+    "{{ typeof of('de') | translate }}",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["ROWS", "MORE", "DEFAULTS", "ITERABLE"]);
+});
+
+test("private service fields match their configured names with or without the hash", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-private-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "component.ts");
+  await writeFile(file, [
+    "class C {",
+    "  #translateService = inject(TranslateService);",
+    "  #other = inject(TranslateService);",
+    "  label = this.#translateService.instant('TITLE');",
+    "  other = this.#other.get('OTHER');",
+    "}",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["TITLE"]);
+  assert.deepEqual(parseFile(file, "#translateService"), ["TITLE"]);
+  assert.deepEqual(parseFile(file, "this.translateService"), ["TITLE"]);
+  assert.deepEqual(parseFile(file, "other"), ["OTHER"]);
+});
+
+test("escaped identifiers and quoted template names survive the source prefilter", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-escaped-identifiers-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "component.js");
+  await writeFile(file, [
+    String.raw`const meta = { templateUrl: './profile.html' };`,
+    String.raw`function init() { this.tradu\u00e7\u00e3o.get('PROFILE'); }`,
+    String.raw`const first = { templat\u0065: "{{ 'PAGE' | translate }}" };`,
+    String.raw`const second = { "templ\x61te": "{{ 'BANNER' | translate }}" };`,
+  ].join("\n"));
+  assert.deepEqual(parseFile(file, "tradução"), ["PROFILE", "PAGE", "BANNER"]);
+});
+
+test("unterminated literals in incomplete source do not supply keys", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-incomplete-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.ts");
+  await writeFile(file, "translateService.instant('BEFORE');\ntranslateService.get('UNFINISHED");
+  assert.deepEqual(parseFile(file), ["BEFORE"]);
+});

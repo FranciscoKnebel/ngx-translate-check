@@ -2,13 +2,22 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import type { Expression, Node } from 'typescript';
 
-import { extractAngularExpressions } from './angular.js';
+import { extractAngularExpressions, type AngularExpression } from './angular.js';
 import { tokenizeExpression, type Token } from './tokenizer.js';
 
 const serviceMethods = new Set(['instant', 'get', 'stream', 'getStreamOnTranslationChange']);
 
 function isPunctuation(token: Token | undefined, value: string): boolean {
   return token?.type === 'punctuator' && token.value === value;
+}
+
+function nestingChange(token: Token): number {
+  if (token.type === 'template-open') return 1;
+  if (token.type === 'template-close') return -1;
+  if (token.type !== 'punctuator') return 0;
+  if ('[({'.includes(token.value)) return 1;
+  if ('])}'.includes(token.value)) return -1;
+  return 0;
 }
 
 function serviceArgument(tokens: Token[], index: number, path: string[]): number | undefined {
@@ -60,11 +69,7 @@ function collectArgument(tokens: Token[], start: number, keys: string[], closing
     if (depth === 0 && (cursor === index + 1 || isPunctuation(tokens[cursor - 1], ','))) {
       collectArgument(tokens, cursor, elements, ']');
     }
-    if (token.type === 'template-open') depth++;
-    if (token.type === 'template-close') depth--;
-    if (token.type !== 'punctuator') continue;
-    if ('[({'.includes(token.value)) depth++;
-    if ('])}'.includes(token.value)) depth--;
+    depth += nestingChange(token);
   }
 }
 
@@ -76,13 +81,10 @@ function isPipeArgument(tokens: Token[], colon: number): boolean {
   let foundPipe = false;
   for (let index = colon - 1; index >= 0; index--) {
     const token = tokens[index];
-    if (token.type === 'template-close') depth++;
-    if (token.type === 'template-open' && --depth < 0) break;
-    if (token.type !== 'punctuator') continue;
+    depth -= nestingChange(token);
+    if (depth < 0) break;
+    if (depth > 0 || token.type !== 'punctuator') continue;
     const op = token.value;
-    if (')]}'.includes(op)) depth++;
-    if ('([{'.includes(op) && --depth < 0) break;
-    if (depth > 0) continue;
     if (op === ',' || op === ';' || (op === ':' && foundPipe)) break;
     // Match complete ternaries in an earlier argument before deciding
     // whether the current colon introduces a ternary's false branch.
@@ -100,7 +102,29 @@ function isPipeArgument(tokens: Token[], colon: number): boolean {
   return foundPipe;
 }
 
-function isPipeLiteral(tokens: Token[], index: number): boolean {
+function isIterationOf(tokens: Token[], index: number, kind: AngularExpression['kind']): boolean {
+  if (kind === 'for') {
+    // The item declaration may itself be parenthesized.
+    let item = 0;
+    while (isPunctuation(tokens[item], '(')) item++;
+    return index === item + 1 && tokens[item].type === 'identifier';
+  }
+  if (kind !== 'microsyntax') return false;
+
+  // Only a top-level separator starts another structural directive clause.
+  // In combine(rows, of('en') | translate), of is a function call.
+  let depth = 0;
+  for (let cursor = 0; cursor < index; cursor++) depth += nestingChange(tokens[cursor]);
+  if (depth !== 0) return false;
+  if (isPunctuation(tokens[index - 1], ';') || isPunctuation(tokens[index - 1], ',')) return true;
+
+  // Both "let row of" and "let row = $implicit of" can follow earlier declarations.
+  const declaration = index - (isPunctuation(tokens[index - 2], '=') ? 4 : 2);
+  return tokens[declaration]?.type === 'identifier' && tokens[declaration].value === 'let' &&
+    tokens[declaration + 1].type === 'identifier';
+}
+
+function isPipeLiteral(tokens: Token[], index: number, kind: AngularExpression['kind']): boolean {
   let left = index - 1;
   let right = index + 1;
   while (isPunctuation(tokens[left], '(') && isPunctuation(tokens[right], ')')) {
@@ -113,15 +137,7 @@ function isPipeLiteral(tokens: Token[], index: number): boolean {
   // Reject suffixes of expressions like prefix + '.TITLE' | translate.
   const before = tokens[left];
   if (!before || before.type === 'template-open') return true;
-  if (before.type === 'identifier') {
-    if (before.value !== 'of') return false;
-    // @for (item of expr) and *ngFor="let item; of expr" are iteration
-    // clauses. A call such as displayNames.of('en') is a dynamic value.
-    const previous = tokens[left - 1];
-    if (left === 1) return previous.type === 'identifier';
-    return tokens[0].type === 'identifier' && tokens[0].value === 'let' &&
-      ((left === 2 && previous.type === 'identifier') || isPunctuation(previous, ';') || isPunctuation(previous, ','));
-  }
+  if (before.type === 'identifier') return before.value === 'of' && isIterationOf(tokens, left, kind);
   if (before.type !== 'punctuator') return false;
   if (before.value === '?') return !isPunctuation(tokens[left - 1], '?');
   if (before.value === ':') return !isPipeArgument(tokens, left);
@@ -129,10 +145,10 @@ function isPipeLiteral(tokens: Token[], index: number): boolean {
 }
 
 function collectTemplate(template: string, servicePath: string[], keys: string[]): void {
-  for (const expression of extractAngularExpressions(template)) {
-    const tokens = tokenizeExpression(expression);
+  for (const { text, kind } of extractAngularExpressions(template)) {
+    const tokens = tokenizeExpression(text);
     for (const [index, token] of tokens.entries()) {
-      if (token.type === 'string' && token.value && isPipeLiteral(tokens, index)) {
+      if (token.type === 'string' && token.value && isPipeLiteral(tokens, index, kind)) {
         keys.push(token.value);
       } else if (token.type === 'identifier' && token.value === servicePath[0]) {
         const argument = serviceArgument(tokens, index, servicePath);
@@ -162,7 +178,9 @@ function collectSource(fileName: string, source: string, servicePath: string[], 
     for (let index = servicePath.length - 1; index >= 0; index--) {
       expression = unwrap(expression);
       if (ts.isPropertyAccessExpression(expression)) {
-        if (expression.name.text !== servicePath[index]) return false;
+        const name = expression.name;
+        if (name.text !== servicePath[index] &&
+            !(ts.isPrivateIdentifier(name) && name.text.slice(1) === servicePath[index])) return false;
         expression = expression.expression;
       } else {
         if (index !== 0) return false;
@@ -175,7 +193,7 @@ function collectSource(fileName: string, source: string, servicePath: string[], 
 
   function collectLiteral(expression: Expression): void {
     const value = unwrap(expression);
-    if (ts.isStringLiteralLike(value) && value.text) keys.push(value.text);
+    if (ts.isStringLiteralLike(value) && !value.isUnterminated && value.text) keys.push(value.text);
   }
 
   // Minified bundles can have thousands of chained expressions. Walk them
@@ -199,7 +217,7 @@ function collectSource(fileName: string, source: string, servicePath: string[], 
     } else if (ts.isPropertyAssignment(node) &&
                (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) && node.name.text === 'template') {
       const value = unwrap(node.initializer);
-      if (ts.isStringLiteralLike(value)) collectTemplate(value.text, servicePath, keys);
+      if (ts.isStringLiteralLike(value) && !value.isUnterminated) collectTemplate(value.text, servicePath, keys);
     }
     ts.forEachChild(node, append);
     for (let index = children.length - 1; index >= 0; index--) pending.push(children[index]);
@@ -216,9 +234,9 @@ export function parseFile(fileName: string, translateServiceName = 'translateSer
     return keys;
   }
 
-  // A templateUrl points to a separately scanned file. Only an inline
-  // template or a possible service reference needs the TypeScript parser.
-  if (!source.includes(servicePath[0]) && !/\btemplate\b/.test(source)) return keys;
+  // Skip templateUrl-only components. Let TypeScript decode escapes that
+  // may spell a service identifier or a quoted template property.
+  if (!source.includes(servicePath[0]) && !source.includes('\\') && !/\btemplate\b/.test(source)) return keys;
   collectSource(fileName, source, servicePath, keys);
   return keys;
 }
