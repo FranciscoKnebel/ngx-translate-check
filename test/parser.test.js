@@ -111,3 +111,38 @@ test("flattens nested translation keys", async (context) => {
     "COMMON.OK": "OK",
   });
 });
+
+test("extracts complete literals without counting dynamic fragments", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-literal-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const source = join(directory, "component.ts");
+  await writeFile(source, [
+    "this.i18n.instant('PREFIX.' + code);",
+    "this.i18n.get(['A.' + locale, 'OK', key, [nested, 'SKIP'], transform('ARG'), 'STATIC' as const]);",
+    "this.i18n.get('LOWER'.toLowerCase());",
+    "this.i18n.get(['DYNAMIC'].map(key => key + locale));",
+    "this.i18n?.get<string>('TYPED' as string, params);",
+    "this.i18n.get?.('OPTIONAL');",
+    "this.i18n.instant(('PAREN'));",
+    "const settings = {template: `{{ locale + '.title' | translate }} {{ 'INLINE' | translate }}`};",
+  ].join("\n"));
+  assert.deepEqual(parseFile(source, "this.i18n").sort(),
+    ["OK", "STATIC", "TYPED", "OPTIONAL", "PAREN", "INLINE"].sort());
+});
+
+test("keeps Angular expression boundaries and quoted delimiters intact", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-expressions-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const html = join(directory, "page.html");
+  await writeFile(html, [
+    "{{ translateService }} {{ .get('NOT_A_CALL') }}",
+    "{{ 'BEFORE}}AFTER' | translate }}",
+    "@let label = 'TXT;KEY' | translate;",
+    "@if (x && translateService.instant('A)B')) { {{ ('OK') | translate }} }",
+    "<span title=\"{{ 'ATTRIBUTE}}' | translate }}\"></span>",
+    "{{ prefix + 'SUFFIX' | translate }}",
+    "{{ show ? ('YES' | translate) : ('NO' | translate) }}",
+  ].join("\n"));
+  assert.deepEqual(parseFile(html).sort(),
+    ["BEFORE}}AFTER", "TXT;KEY", "A)B", "OK", "ATTRIBUTE}}", "YES", "NO"].sort());
+});
