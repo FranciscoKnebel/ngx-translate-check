@@ -113,8 +113,11 @@ function expressionEnd(source: string, start: number, delimiter: '}}' | ')' | ';
     } else if (character === "'" || character === '"' || character === '`') {
       quote = character;
       canStartRegex = false;
-    } else if (depth === 0 && ((delimiter === ')' && character === ';') ||
-               (character === delimiter[0] && source.startsWith(delimiter, index)))) {
+    } else if (delimiter === ')' && character === ';') {
+      // Each block parameter has its own parenthesis depth. A comment
+      // ending in an unmatched '(' must not swallow the next parameter.
+      return index;
+    } else if (depth === 0 && character === delimiter[0] && source.startsWith(delimiter, index)) {
       return index;
     } else if (inParameterComment) {
       // Angular still balances parentheses and quoted text in a block

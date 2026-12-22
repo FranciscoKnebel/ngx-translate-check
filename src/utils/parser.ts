@@ -102,32 +102,75 @@ function isPipeArgument(tokens: Token[], colon: number): boolean {
   return foundPipe;
 }
 
-function isIterationOf(tokens: Token[], index: number, kind: AngularExpression['kind']): boolean {
-  if (kind === 'for') {
-    // The item declaration may itself be parenthesized.
-    let item = 0;
-    while (isPunctuation(tokens[item], '(')) item++;
-    return index === item + 1 && tokens[item].type === 'identifier';
-  }
-  if (kind !== 'microsyntax') return false;
-
-  // Only a top-level separator starts another structural directive clause.
-  // In combine(rows, of('en') | translate), of is a function call.
-  let depth = 0;
-  for (let cursor = 0; cursor < index; cursor++) depth += nestingChange(tokens[cursor]);
-  if (depth !== 0) return false;
-  if (isPunctuation(tokens[index - 1], ';') || isPunctuation(tokens[index - 1], ',')) return true;
-
-  // Both "let row of" and "let row = $implicit of" can follow earlier declarations.
-  const declaration = index - (isPunctuation(tokens[index - 2], '=') ? 4 : 2);
-  return tokens[declaration]?.type === 'identifier' && tokens[declaration].value === 'let' &&
-    tokens[declaration + 1].type === 'identifier';
+function canEndExpression(tokens: Token[], start: number, end: number): boolean {
+  // A postfix non-null assertion preserves the preceding operand. Prefix
+  // negation still needs one, as in !translateService.instant('TITLE').
+  while (end > start && isPunctuation(tokens[end - 1], '!')) end--;
+  if (end === start) return false;
+  const token = tokens[end - 1];
+  if (token.type === 'identifier') return !['typeof', 'void', 'in', 'instanceof'].includes(token.value);
+  if (token.type === 'punctuator') return /^[\d)\]}]$/.test(token.value);
+  return token.type !== 'template-open';
 }
 
-function isPipeLiteral(tokens: Token[], index: number, kind: AngularExpression['kind']): boolean {
+// A structural directive has an optional first expression followed by named
+// bindings. Both the separator and the colon after a binding name are optional.
+// Split the expressions before inspecting pipes so one clause cannot change
+// the meaning of a colon or function call in the next clause.
+function directiveInputs(tokens: Token[]): Token[][] {
+  const inputs: Token[][] = [];
+  let start = 0;
+  let depth = 0;
+  let expectKey = false;
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
+    depth += nestingChange(token);
+    if (depth !== 0) continue;
+
+    const separator = isPunctuation(token, ';') || isPunctuation(token, ',');
+    const declaration = token.type === 'identifier' && (token.value === 'let' || token.value === 'as');
+    if (!separator) {
+      if (token.type !== 'identifier') continue;
+      if (index === start && !expectKey && !declaration) continue;
+      if (index > start && (!canEndExpression(tokens, start, index) ||
+          token.value === 'in' || token.value === 'instanceof')) continue;
+    }
+
+    if (index > start) inputs.push(tokens.slice(start, index));
+    if (declaration) {
+      index++; // local name
+      if (isPunctuation(tokens[index + 1], '=')) index += 2;
+    } else if (!separator) {
+      while (isPunctuation(tokens[index + 1], '-') && tokens[index + 2]?.type === 'identifier') index += 2;
+      if (isPunctuation(tokens[index + 1], ':')) index++;
+    }
+    expectKey = declaration || separator;
+    start = index + 1;
+  }
+  if (start < tokens.length) inputs.push(tokens.slice(start));
+  return inputs;
+}
+
+function bindingInputs(tokens: Token[], kind: AngularExpression['kind']): Token[][] {
+  if (kind === 'microsyntax') return directiveInputs(tokens);
+  if (kind === 'for') {
+    // The entire "item of expression" declaration may be parenthesized.
+    let item = 0;
+    while (isPunctuation(tokens[item], '(')) item++;
+    const keyword = tokens[item + 1];
+    if (keyword?.type === 'identifier' && keyword.value === 'of') {
+      return [tokens.slice(item + 2, tokens.length - item)];
+    }
+  }
+  return [tokens];
+}
+
+function isPipeLiteral(tokens: Token[], index: number): boolean {
   let left = index - 1;
   let right = index + 1;
-  while (isPunctuation(tokens[left], '(') && isPunctuation(tokens[right], ')')) {
+  while (true) {
+    while (isPunctuation(tokens[right], '!')) right++;
+    if (!isPunctuation(tokens[left], '(') || !isPunctuation(tokens[right], ')')) break;
     left--;
     right++;
   }
@@ -137,7 +180,6 @@ function isPipeLiteral(tokens: Token[], index: number, kind: AngularExpression['
   // Reject suffixes of expressions like prefix + '.TITLE' | translate.
   const before = tokens[left];
   if (!before || before.type === 'template-open') return true;
-  if (before.type === 'identifier') return before.value === 'of' && isIterationOf(tokens, left, kind);
   if (before.type !== 'punctuator') return false;
   if (before.value === '?') return !isPunctuation(tokens[left - 1], '?');
   if (before.value === ':') return !isPipeArgument(tokens, left);
@@ -146,13 +188,14 @@ function isPipeLiteral(tokens: Token[], index: number, kind: AngularExpression['
 
 function collectTemplate(template: string, servicePath: string[], keys: string[]): void {
   for (const { text, kind } of extractAngularExpressions(template)) {
-    const tokens = tokenizeExpression(text);
-    for (const [index, token] of tokens.entries()) {
-      if (token.type === 'string' && token.value && isPipeLiteral(tokens, index, kind)) {
-        keys.push(token.value);
-      } else if (token.type === 'identifier' && token.value === servicePath[0]) {
-        const argument = serviceArgument(tokens, index, servicePath);
-        if (argument !== undefined) collectArgument(tokens, argument, keys);
+    for (const tokens of bindingInputs(tokenizeExpression(text), kind)) {
+      for (const [index, token] of tokens.entries()) {
+        if (token.type === 'string' && token.value && isPipeLiteral(tokens, index)) {
+          keys.push(token.value);
+        } else if (token.type === 'identifier' && token.value === servicePath[0]) {
+          const argument = serviceArgument(tokens, index, servicePath);
+          if (argument !== undefined) collectArgument(tokens, argument, keys);
+        }
       }
     }
   }

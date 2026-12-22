@@ -476,3 +476,45 @@ test("unterminated literals in incomplete source do not supply keys", async (con
   await writeFile(file, "translateService.instant('BEFORE');\ntranslateService.get('UNFINISHED");
   assert.deepEqual(parseFile(file), ["BEFORE"]);
 });
+
+test("a semicolon ends the block parameter even with unmatched parentheses in a comment", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-block-separator-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "@for (row of rows // TODO :(\n; track row.id) { {{ 'ROW' | translate }} }",
+    "<footer>{{ 'FOOTER' | translate }}</footer>",
+    "@for (row of translateService.get('WITH;SEMI') // note (\n; track translateService.instant('TRACK')) {}",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["ROW", "FOOTER", "WITH;SEMI", "TRACK"]);
+});
+
+test("structural directive keys separate pipe inputs with optional colons and separators", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-microsyntax-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "<li *ngFor=\"let row; index as i of 'ROWS' | translate\"></li>",
+    "<ng-container *ngTemplateOutlet=\"card; context 'PROFILE' | translate\"></ng-container>",
+    "<div *select=\"source from ('FIRST') | translate next: 'SECOND' | translate\"></div>",
+    "<div *select=\"source | async as row, from 'THIRD' | translate\"></div>",
+    "<li *ngFor=\"let row of fetch('en') | translate\"></li>",
+    "<div *select=\"source from combine(items, of('de') | translate)\"></div>",
+    "<div *ngIf=\"records | format:'fr' | translate\"></div>",
+    "<div *ngIf=\"typeof load('es') | translate\"></div>",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["ROWS", "PROFILE", "FIRST", "SECOND", "THIRD"]);
+});
+
+test("directive expressions distinguish prefix negation from postfix non-null assertions", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-directive-operators-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "<div *ngIf=\"!translateService.instant('VISIBLE')\"></div>",
+    "<div *ngIf=\"!lookup('ARGUMENT') | translate\"></div>",
+    "<div *select=\"data! from ('OPTIONS'!) | translate\"></div>",
+    "{{ 'TITLE'! | translate }}",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["VISIBLE", "OPTIONS", "TITLE"]);
+});
