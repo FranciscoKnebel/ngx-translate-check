@@ -1,0 +1,164 @@
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]*.[0-9]*.[0-9]*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  build:
+    if: github.repository == 'FranciscoKnebel/ngx-translate-check' && !github.event.deleted
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      artifact: ${{ steps.package.outputs.artifact-id }}
+    steps:
+      - name: Check out the triggering commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify release tag, version and ancestry
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" != tag || ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Run this workflow on a vMAJOR.MINOR.PATCH tag"
+            exit 1
+          fi
+          [[ "$(git rev-parse "$GITHUB_REF^{commit}")" == "$GITHUB_SHA" ]]
+          git merge-base --is-ancestor HEAD "refs/remotes/origin/$DEFAULT_BRANCH" || {
+            echo "::error::The release commit must already be on $DEFAULT_BRANCH"
+            exit 1
+          }
+          jq -e --arg tag "$GITHUB_REF_NAME" \
+            '.name == "ngx-translate-check" and ("v" + .version) == $tag' package.json
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: npm install --global --ignore-scripts npm@12.2.3
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run verify
+      - name: Save the tested package
+        id: package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ github.run_attempt }}
+          path: ngx-translate-check-*.tgz
+          if-no-files-found: error
+
+  check-release:
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    # Any required approval must happen before checking for drafts.
+    environment: npm
+    outputs:
+      attempt: ${{ steps.check.outputs.attempt }}
+    # GitHub only lists draft releases for callers with push access.
+    # Keep this check separate from project code and npm credentials.
+    permissions:
+      contents: write
+    steps:
+      - &check-release
+        name: Check for a conflicting GitHub release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(gh api "repos/$GH_REPO/commits/$GITHUB_REF" --jq .sha)" == "$GITHUB_SHA" ]]
+          stable=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" |
+            jq -r --arg tag "$GITHUB_REF_NAME" '.[] | select(.tag_name == $tag) |
+              (.draft == false and .prerelease == false)')
+          case "$stable" in
+            '') echo "exists=false" >> "$GITHUB_OUTPUT" ;;
+            true) echo "exists=true" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "::error::Resolve the draft or prerelease for $GITHUB_REF_NAME before retrying"
+              exit 1
+              ;;
+          esac
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: [build, check-release]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Require a fresh release check for this attempt
+        env:
+          CHECK_ATTEMPT: ${{ needs.check-release.outputs.attempt }}
+        run: |
+          if [[ "$CHECK_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "::error::Re-run all jobs to refresh the GitHub release check before publishing"
+            exit 1
+          fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: npm install --global --ignore-scripts npm@12.2.3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+
+      # Catch a moved tag or a new public prerelease during runner setup.
+      # Only the preceding write-capable check can see drafts.
+      - *check-release
+      - name: Publish the tested tarball or verify an earlier publication
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          tarball="ngx-translate-check-$version.tgz"
+          tar -xOzf "$tarball" package/package.json | jq -e --arg version "$version" \
+            '.name == "ngx-translate-check" and .version == $version'
+          status=$(curl --silent --show-error --retry 3 --output metadata.json --write-out '%{http_code}' \
+            "https://registry.npmjs.org/ngx-translate-check/$version")
+          case "$status" in
+            404) npm publish "./$tarball" --access public --ignore-scripts --provenance ;;
+            200)
+              integrity="sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
+              if [[ "$(jq -er '.dist.integrity' metadata.json)" != "$integrity" ]]; then
+                echo "::error::The existing npm version contains a different tarball"
+                exit 1
+              fi
+              echo "Exact package already published"
+              ;;
+            *) echo "::error::Unexpected npm registry status $status"; exit 1 ;;
+          esac
+
+  release:
+    needs: publish
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      # Check again even if only this job is retried.
+      - *check-release
+      - name: Create GitHub release
+        if: steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes

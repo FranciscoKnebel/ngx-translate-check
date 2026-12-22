@@ -1,0 +1,55 @@
+name: Promote npm version
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Already published version to promote (for example, 2.0.0)"
+        required: true
+        type: string
+      dist_tag:
+        description: "npm distribution tag to update"
+        required: true
+        type: choice
+        options:
+          - latest
+          - next
+          - beta
+
+permissions: {}
+
+concurrency:
+  group: npm-promote-${{ inputs.dist_tag }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: >-
+      github.repository == 'FranciscoKnebel/ngx-translate-check' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: npm install --global --ignore-scripts npm@12.2.3
+      - name: Validate and promote existing npm package version
+        env:
+          PACKAGE_VERSION: ${{ inputs.version }}
+          DIST_TAG: ${{ inputs.dist_tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$PACKAGE_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Enter an existing stable semver version"
+            exit 1
+          fi
+          [[ "$DIST_TAG" =~ ^(latest|next|beta)$ ]]
+          package="ngx-translate-check@$PACKAGE_VERSION"
+          [[ "$(npm view "$package" version)" == "$PACKAGE_VERSION" ]]
+          npm dist-tag add "$package" "$DIST_TAG"
+          npm dist-tag ls ngx-translate-check
