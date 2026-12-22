@@ -91,7 +91,7 @@ export function tokenizeExpression(source: string): Token[] {
     }
 
     return previous.type === 'punctuator' &&
-      regexPrefixes.has(previous.value);
+      (previous.value === '...' || regexPrefixes.has(previous.value));
   }
 
   function readQuotedString(index: number, quote: string): number {
@@ -158,6 +158,9 @@ export function tokenizeExpression(source: string): Token[] {
 
       if (/\s/.test(character)) {
         index++;
+      } else if (source.startsWith('...', index)) {
+        tokens.push({ type: 'punctuator', value: '...' });
+        index += 3;
       } else if (character === '/' && nextCharacter === '/') {
         return source.length;
       } else if (source.startsWith('<!--', index)) {

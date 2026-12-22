@@ -139,6 +139,9 @@ function expressionEnd(source: string, start: number, delimiter: '}}' | ')' | ';
       const end = source.indexOf('*/', index + 2);
       if (end === -1) return source.length;
       index = end + 1;
+    } else if (source.startsWith('...', index)) {
+      index += 2;
+      canStartRegex = true;
     } else if (character === '/' && canStartRegex) {
       index = skipRegularExpression(source, index) - 1;
       canStartRegex = false;
@@ -197,10 +200,15 @@ export function extractAngularExpressions(source: string): AngularExpression[] {
       }
       const delimiter = source[start - 1] === '=' ? ';' : ')';
       let kind: AngularExpression['kind'] = source.startsWith('@for', index) ? 'for' : 'binding';
+      const deferred = source.startsWith('@defer', index);
       let end: number;
       do {
         end = expressionEnd(source, start, delimiter);
-        if (end < source.length || delimiter === ';') expressions.push({ text: source.slice(start, end), kind });
+        if (end < source.length || delimiter === ';') {
+          let text = source.slice(start, end);
+          if (deferred) text = text.replace(/^\s*(?:(?:prefetch|hydrate)\s+)?when\s+/, '');
+          expressions.push({ text, kind });
+        }
         start = end + 1;
         kind = 'binding';
       } while (delimiter === ')' && source[end] === ';');

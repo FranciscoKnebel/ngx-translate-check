@@ -113,6 +113,16 @@ function canEndExpression(tokens: Token[], start: number, end: number): boolean 
   return token.type !== 'template-open';
 }
 
+function isBindingName(token: Token | undefined): boolean {
+  return token?.type === 'identifier' || token?.type === 'string';
+}
+
+// Angular allows quoted and unquoted segments in a hyphenated name.
+function bindingNameEnd(tokens: Token[], index: number): number {
+  while (isPunctuation(tokens[index + 1], '-') && isBindingName(tokens[index + 2])) index += 2;
+  return index;
+}
+
 // A structural directive has an optional first expression followed by named
 // bindings. Both the separator and the colon after a binding name are optional.
 // Split the expressions before inspecting pipes so one clause cannot change
@@ -130,18 +140,18 @@ function directiveInputs(tokens: Token[]): Token[][] {
     const separator = isPunctuation(token, ';') || isPunctuation(token, ',');
     const declaration = token.type === 'identifier' && (token.value === 'let' || token.value === 'as');
     if (!separator) {
-      if (token.type !== 'identifier') continue;
+      if (!isBindingName(token)) continue;
       if (index === start && !expectKey && !declaration) continue;
-      if (index > start && (!canEndExpression(tokens, start, index) ||
-          token.value === 'in' || token.value === 'instanceof')) continue;
+      if (index > start && !canEndExpression(tokens, start, index)) continue;
+      if (index > start && token.type === 'identifier' && (token.value === 'in' || token.value === 'instanceof')) continue;
     }
 
     if (index > start) inputs.push(tokens.slice(start, index));
     if (declaration) {
-      index++; // local name
-      if (isPunctuation(tokens[index + 1], '=')) index += 2;
+      index = bindingNameEnd(tokens, index + 1);
+      if (isPunctuation(tokens[index + 1], '=')) index = bindingNameEnd(tokens, index + 2);
     } else if (!separator) {
-      while (isPunctuation(tokens[index + 1], '-') && tokens[index + 2]?.type === 'identifier') index += 2;
+      index = bindingNameEnd(tokens, index);
       if (isPunctuation(tokens[index + 1], ':')) index++;
     }
     expectKey = declaration || separator;
@@ -159,7 +169,9 @@ function bindingInputs(tokens: Token[], kind: AngularExpression['kind']): Token[
     while (isPunctuation(tokens[item], '(')) item++;
     const keyword = tokens[item + 1];
     if (keyword?.type === 'identifier' && keyword.value === 'of') {
-      return [tokens.slice(item + 2, tokens.length - item)];
+      // Remove just "item of". A trailing comment may have consumed a
+      // closing parenthesis, so the last token can belong to the iterable.
+      return [tokens.slice(0, item).concat(tokens.slice(item + 2))];
     }
   }
   return [tokens];
@@ -183,7 +195,7 @@ function isPipeLiteral(tokens: Token[], index: number): boolean {
   if (before.type !== 'punctuator') return false;
   if (before.value === '?') return !isPunctuation(tokens[left - 1], '?');
   if (before.value === ':') return !isPipeArgument(tokens, left);
-  return '([{;,'.includes(before.value);
+  return before.value === '...' || '([{;,'.includes(before.value);
 }
 
 function collectTemplate(template: string, servicePath: string[], keys: string[]): void {

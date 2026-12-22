@@ -518,3 +518,55 @@ test("directive expressions distinguish prefix negation from postfix non-null as
   ].join("\n"));
   assert.deepEqual(parseFile(file), ["VISIBLE", "OPTIONS", "TITLE"]);
 });
+
+test("comments in parenthesized loops preserve the last token of the iterable", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-loop-comments-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "@for ((row of 'ROWS' | translate // list\n); track row) {}",
+    "@for ((item of translateService.get('ITEMS') // name\n); track item) {}",
+    "@for ((entry of lookup('ARGUMENT') | translate // entries\n); track entry) {}",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["ROWS", "ITEMS"]);
+});
+
+test("quoted structural binding keys keep service calls separate from dynamic pipe inputs", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-quoted-bindings-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "<ng-container *ngTemplateOutlet=\"card; 'context' translateService.instant('PROFILE')\"></ng-container>",
+    "<ng-container *ngTemplateOutlet=\"card; 'context' lookup('language') | translate\"></ng-container>",
+    "<div *select=\"source 'custom'-'key': 'LABEL' | translate\"></div>",
+    "<div *select=\"source; 'in' 'ITEMS' | translate\"></div>",
+    "<div *ngIf=\"'ORDINARY' | translate\"></div>",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["PROFILE", "LABEL", "ITEMS", "ORDINARY"]);
+});
+
+test("Angular spreads allow literal pipe inputs without accepting dynamic fragments", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-spreads-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "@let columns = [...'COLUMNS' | translate];",
+    "{{ format(...('LABELS') | translate) }}",
+    "{{ {...'OPTIONS' | translate} }}",
+    "{{ [...lookup('ARGUMENT') | translate] }}",
+    "{{ [...prefix + 'SUFFIX' | translate] }}",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["COLUMNS", "LABELS", "OPTIONS"]);
+});
+
+test("deferred block conditions expose only their literal translation inputs", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-defer-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "@defer (when 'VISIBLE' | translate; prefetch when 'READY' | translate) {}",
+    "@defer (hydrate when ('HYDRATE') | translate) { <span>Loading</span> }",
+    "@defer (when lookup('ARGUMENT') | translate) {}",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["VISIBLE", "READY", "HYDRATE"]);
+});
