@@ -216,7 +216,9 @@ export function parseFile(fileName: string, translateServiceName = 'translateSer
     return keys;
   }
 
-  if (!source.includes('template') && !source.includes(servicePath[0])) return keys;
+  // A templateUrl points to a separately scanned file. Only an inline
+  // template or a possible service reference needs the TypeScript parser.
+  if (!source.includes(servicePath[0]) && !/\btemplate\b/.test(source)) return keys;
   collectSource(fileName, source, servicePath, keys);
   return keys;
 }
