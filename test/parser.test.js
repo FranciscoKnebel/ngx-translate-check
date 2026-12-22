@@ -585,6 +585,24 @@ test("tagged templates in structural directives leave the following binding inta
   assert.deepEqual(parseFile(file), ["PROFILE", "LABEL", "ONE", "TWO", "LITERAL"]);
 });
 
+test("structural binding names accept backticks where an expression cannot continue", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-binding-names-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "<ng-container *ngTemplateOutlet=\"card; `context` translateService.instant('PROFILE')\"></ng-container>",
+    "<ng-container *ngTemplateOutlet=\"card; `context` lookup('language') | translate\"></ng-container>",
+    "<li *ngFor=\"let row; `of` 'ROWS' | translate\"></li>",
+    "<li *ngFor=\"let row `of` 'ITEMS' | translate\"></li>",
+    "<div *select=\"source as data `custom`-`key` 'LABEL' | translate\"></div>",
+    "<div *select=\"source | async `from` 'ASYNC' | translate\"></div>",
+    "<div *select=\"source | async in: 'OPTIONS' | translate\"></div>",
+    "<div *select=\"source | async instanceof lookup('type') | translate\"></div>",
+    "<div *select=\"source | format:tag`user` from 'TAGGED' | translate\"></div>",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["PROFILE", "ROWS", "ITEMS", "LABEL", "ASYNC", "OPTIONS", "TAGGED"]);
+});
+
 test("operator-like properties and numeric literals can end structural directive inputs", async (context) => {
   const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-binding-values-"));
   context.after(() => rm(directory, { recursive: true, force: true }));
@@ -598,6 +616,8 @@ test("operator-like properties and numeric literals can end structural directive
     "<div *select=\"1_000 context translateService.get('COUNT')\"></div>",
     "<div *select=\".5e-2 context 'FRACTION' | translate\"></div>",
     "<div *select=\"name in lookup('k') | translate\"></div>",
+    "<div *select=\"in context 'PRIMARY' | translate\"></div>",
+    "<div *select=\"flag && in context 'FLAG' | translate\"></div>",
   ].join("\n"));
-  assert.deepEqual(parseFile(file), ["PROFILE", "PIPE", "THOUSAND", "COUNT", "FRACTION"]);
+  assert.deepEqual(parseFile(file), ["PROFILE", "PIPE", "THOUSAND", "COUNT", "FRACTION", "PRIMARY", "FLAG"]);
 });

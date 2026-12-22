@@ -107,24 +107,33 @@ function isPipeArgument(tokens: Token[], colon: number): boolean {
   return foundPipe;
 }
 
-function canEndExpression(tokens: Token[], start: number, end: number): boolean {
-  // A postfix non-null assertion preserves the preceding operand. Prefix
-  // negation still needs one, as in !translateService.instant('TITLE').
-  while (end > start && isPunctuation(tokens[end - 1], '!')) end--;
-  if (end === start) return false;
-  const token = tokens[end - 1];
+function isRelationalOperator(token: Token): boolean {
+  return token.type === 'identifier' && (token.value === 'in' || token.value === 'instanceof');
+}
+
+// After a pipe name, separator or declaration, the next name starts a binding.
+// An operand can still take a tagged template or a relational operator.
+type DirectiveTail = 'incomplete' | 'operand' | 'binding';
+
+function directiveTail(tokens: Token[], index: number, previous: DirectiveTail): DirectiveTail {
+  const token = tokens[index];
   if (token.type === 'identifier') {
-    // Keyword spellings are ordinary names after a property access or pipe.
-    const property = isPunctuation(tokens[end - 2], '.');
-    const pipe = isPunctuation(tokens[end - 2], '|') && !isPunctuation(tokens[end - 3], '|');
-    return property || pipe || !['typeof', 'void', 'in', 'instanceof'].includes(token.value);
+    if (isPunctuation(tokens[index - 1], '.')) return 'operand';
+    if (isPunctuation(tokens[index - 1], '|') && !isPunctuation(tokens[index - 2], '|')) return 'binding';
+    // Angular also accepts "in" as a value where it expects an operand.
+    if (previous === 'operand' && isRelationalOperator(token)) return 'incomplete';
+    if (token.value === 'typeof' || token.value === 'void') return 'incomplete';
   }
-  if (token.type === 'punctuator') return ')]}'.includes(token.value);
-  return token.type !== 'template-open';
+  if (token.type === 'punctuator') {
+    // Both prefix negation and postfix non-null assertions preserve the state.
+    if (token.value === '!') return previous;
+    if (!')]}'.includes(token.value)) return 'incomplete';
+  }
+  return 'operand';
 }
 
 function isBindingName(token: Token | undefined): boolean {
-  return token?.type === 'identifier' || token?.type === 'string';
+  return token?.type === 'identifier' || token?.type === 'string' || token?.type === 'template';
 }
 
 // Angular allows quoted and unquoted segments in a hyphenated name.
@@ -141,7 +150,7 @@ function directiveInputs(tokens: Token[]): Token[][] {
   const inputs: Token[][] = [];
   let start = 0;
   let depth = 0;
-  let expectKey = false;
+  let tail: DirectiveTail = 'incomplete';
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index];
     depth += nestingChange(token);
@@ -149,11 +158,13 @@ function directiveInputs(tokens: Token[]): Token[][] {
 
     const separator = isPunctuation(token, ';') || isPunctuation(token, ',');
     const declaration = token.type === 'identifier' && (token.value === 'let' || token.value === 'as');
-    if (!separator) {
-      if (!isBindingName(token)) continue;
-      if (index === start && !expectKey && !declaration) continue;
-      if (index > start && !canEndExpression(tokens, start, index)) continue;
-      if (index > start && token.type === 'identifier' && (token.value === 'in' || token.value === 'instanceof')) continue;
+    const binding = isBindingName(token) && (
+      tail === 'binding' || (index === start && declaration) ||
+      (tail === 'operand' && token.type !== 'template' && !isRelationalOperator(token))
+    );
+    if (!separator && !binding) {
+      tail = directiveTail(tokens, index, tail);
+      continue;
     }
 
     if (index > start) inputs.push(tokens.slice(start, index));
@@ -164,7 +175,7 @@ function directiveInputs(tokens: Token[]): Token[][] {
       index = bindingNameEnd(tokens, index);
       if (isPunctuation(tokens[index + 1], ':')) index++;
     }
-    expectKey = declaration || separator;
+    tail = declaration || separator ? 'binding' : 'incomplete';
     start = index + 1;
   }
   if (start < tokens.length) inputs.push(tokens.slice(start));

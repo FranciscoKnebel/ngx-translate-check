@@ -132,8 +132,7 @@ export function tokenizeExpression(source: string): Token[] {
         index += 2;
       } else if (character === '`') {
         if (!hasInterpolation) {
-          // A tagged template belongs to its tag. Only single and double
-          // quotes can delimit a structural directive binding name.
+          // Keep backticks distinct so the directive parser can recognize tags.
           tokens.push({ type: 'template', value: decodeStringValue(source.slice(contentStart, index)) });
         }
         return index + 1;
