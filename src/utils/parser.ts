@@ -20,6 +20,19 @@ function afterGroup(tokens: Token[], start: number, open: string, close: string)
   return tokens.length;
 }
 
+function afterTemplateType(tokens: Token[], start: number): number {
+  // The tokenizer emits one pair of boundaries per substitution, including
+  // substitutions inside a nested template type.
+  let depth = 0;
+  let index = start + 1;
+  while (index < tokens.length && (depth > 0 || tokens[index].type === 'template-open')) {
+    if (tokens[index].type === 'template-open') depth++;
+    if (tokens[index].type === 'template-close') depth--;
+    index++;
+  }
+  return index;
+}
+
 function serviceArgument(tokens: Token[], index: number, path: string[]): number | undefined {
   for (const name of path) {
     if (tokens[index]?.type !== 'identifier' || tokens[index].value !== name) return;
@@ -51,6 +64,8 @@ function afterAssertions(tokens: Token[], index: number): number {
         index = afterGroup(tokens, index, '[', ']');
       } else if (isPunctuation(tokens[index], '{')) {
         index = afterGroup(tokens, index, '{', '}');
+      } else if (tokens[index]?.type === 'template') {
+        index = afterTemplateType(tokens, index);
       } else if (tokens[index]?.type === 'identifier' || tokens[index]?.type === 'string') {
         index++;
         while (isPunctuation(tokens[index], '.') && tokens[index + 1]?.type === 'identifier') index += 2;
@@ -105,6 +120,30 @@ function collectArgument(tokens: Token[], start: number, keys: string[], closing
   }
 }
 
+// A colon can introduce a pipe argument, an object value or a ternary branch.
+// Only inspect operators at the same nesting level as the colon.
+function isPipeArgument(tokens: Token[], colon: number): boolean {
+  let depth = 0;
+  let foundPipe = false;
+  for (let index = colon - 1; index >= 0; index--) {
+    const token = tokens[index];
+    if (token.type === 'template-close') depth++;
+    if (token.type === 'template-open' && --depth < 0) break;
+    if (token.type !== 'punctuator') continue;
+    const op = token.value;
+    if (')]}'.includes(op)) depth++;
+    if ('([{'.includes(op) && --depth < 0) break;
+    if (depth > 0) continue;
+    if (op === ',' || op === ';' || (op === ':' && foundPipe)) break;
+    if (op === '?' && !isPunctuation(tokens[index + 1], '.') &&
+        !isPunctuation(tokens[index + 1], '?') && !isPunctuation(tokens[index - 1], '?')) return false;
+    if (op === '|' && !isPunctuation(tokens[index - 1], '|') && !isPunctuation(tokens[index + 1], '|')) {
+      foundPipe = true;
+    }
+  }
+  return foundPipe;
+}
+
 function isPipeLiteral(tokens: Token[], index: number): boolean {
   let left = index - 1;
   let right = index + 1;
@@ -121,7 +160,8 @@ function isPipeLiteral(tokens: Token[], index: number): boolean {
   if (before.type === 'identifier') return before.value === 'of';
   if (before.type !== 'punctuator') return false;
   if (before.value === '?') return !isPunctuation(tokens[left - 1], '?');
-  return '([{:;,'.includes(before.value);
+  if (before.value === ':') return !isPipeArgument(tokens, left);
+  return '([{;,'.includes(before.value);
 }
 
 function collectTemplate(template: string, servicePath: string[], keys: string[]): void {

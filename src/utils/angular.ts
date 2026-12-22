@@ -110,7 +110,11 @@ function expressionEnd(source: string, start: number, delimiter: '}}' | ')' | ';
     } else if (depth === 0 && character === delimiter[0] && source.startsWith(delimiter, index)) {
       return index;
     } else if (source.startsWith('//', index)) {
-      while (index < source.length && source[index] !== '\n' && source[index] !== '\r') index++;
+      // An interpolation can end on the same line as a trailing comment.
+      while (index < source.length && source[index] !== '\n' && source[index] !== '\r') {
+        if (delimiter === '}}' && source.startsWith('}}', index)) return index;
+        index++;
+      }
     } else if (source.startsWith('/*', index)) {
       const end = source.indexOf('*/', index + 2);
       if (end === -1) return source.length;

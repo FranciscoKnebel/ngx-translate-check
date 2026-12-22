@@ -234,3 +234,46 @@ test("handles quoted template properties and literal backslashes in HTML attribu
   assert.deepEqual(parseFile(file), ["INLINE"]);
   assert.deepEqual(parseFile(html), ["LABEL", "NEXT"]);
 });
+
+test("line comments in interpolations stop at the closing braces", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-comments-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "{{ user.name // 'IGNORED' | translate }}",
+    "<button>{{ 'PAGE.TITLE' | translate }}</button>",
+    "{{ translateService.instant('PAGE.SAVED') // display name }} {{ 'NEXT' | translate }}",
+    "<span title=\"{{ label // note }} {{ 'TOOLTIP' | translate }}\"></span>",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["PAGE.TITLE", "PAGE.SAVED", "NEXT", "TOOLTIP"]);
+});
+
+test("template literal types preserve static keys without accepting dynamic values", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-type-templates-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "component.ts");
+  await writeFile(file, [
+    "translateService.instant('PAGE.TITLE' satisfies `PAGE.${string}`);",
+    "translateService.get(['PAGE.SAVE', 'PAGE.CANCEL'] satisfies `PAGE.${string}`[]);",
+    "translateService.get('PAGE.BUTTON.OK' as `${string}.${`BUTTON.${string}`}`);",
+    "translateService.get(('PAGE.' as `PAGE.${string}`) + action);",
+    "translateService.get(`PAGE.${action}` satisfies `PAGE.${string}`);",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["PAGE.TITLE", "PAGE.SAVE", "PAGE.CANCEL", "PAGE.BUTTON.OK"]);
+});
+
+test("ignores arguments to a preceding pipe while keeping nested literal translations", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-pipes-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "page.html");
+  await writeFile(file, [
+    "{{ count | i18nPlural:labels:('en') | translate }}",
+    "{{ today | date:'short':'UTC' | translate }}",
+    "{{ count | i18nPlural:config?.labels:'fr' | translate }}",
+    "{{ count | format:('ARG' | translate) }}",
+    "{{ flag ? ('YES' | translate) : 'NO' | translate }}",
+    "{{ { title: 'TITLE' | translate } }}",
+    "{{ value | format:{ title: 'NESTED' | translate } }}",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["ARG", "YES", "NO", "TITLE", "NESTED"]);
+});
