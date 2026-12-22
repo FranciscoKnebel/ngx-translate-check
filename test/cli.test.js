@@ -148,6 +148,9 @@ test("diff includes every comparison for the selected base language", async (con
     assert.deepEqual(comparisons, expected[base]);
   }
 
+  const { stdout } = await execFileAsync(process.execPath, [cliPath, "diff", reportPath, "--base", "-1"]);
+  assert.deepEqual(JSON.parse(stdout), expected);
+
   await writeFile(reportPath, JSON.stringify({
     input: {}, translations: { "en.json": translations["en.json"] },
   }), "utf8");
@@ -155,4 +158,56 @@ test("diff includes every comparison for the selected base language", async (con
     cliPath, "diff", reportPath, "--base", "0", "--json", diffPath,
   ]);
   assert.deepEqual(JSON.parse(await readFile(diffPath, "utf8")), []);
+});
+
+test("stdout is JSON and empty languages participate in both diffs", async (context) => {
+  const project = await mkdtemp(join(tmpdir(), "ngx-translate-check-stdout-"));
+  context.after(() => rm(project, { recursive: true, force: true }));
+  const i18n = join(project, "src", "assets", "i18n");
+  await mkdir(i18n, { recursive: true });
+  const en = join(i18n, "en.i18n.json");
+  const fr = join(i18n, "fr.i18n.json");
+  await writeFile(en, '{"__proto__":"OK", "PAGE":{"SAVE":"Save"}}');
+  await writeFile(fr, "{}");
+  await writeFile(join(i18n, "skip.json"), "invalid");
+  const source = join(project, "page.component.ts");
+  await writeFile(source, "translateService.get(['__proto__', 'PAGE.SAVE', 'PAGE.SAVE'])");
+  await writeFile(join(project, "skip.ts"), "translateService.get('NO')");
+  const run = async (...args) => {
+    const { stdout } = await execFileAsync(process.execPath, [cliPath, ...args]);
+    return JSON.parse(stdout);
+  };
+  const report = await run("files", project, "--inputTypes", ".component.ts", "--i18nTypes", "i18n.json");
+  assert.deepEqual(report.input, {
+    ["__proto__"]: { amount: 1, files: [source] },
+    "PAGE.SAVE": { amount: 2, files: [source, source] },
+  });
+  const keys = { ["__proto__"]: 1, "PAGE.SAVE": 1 };
+  assert.deepEqual(report.translations, { [en]: keys, [fr]: {} });
+
+  const path = join(project, "report.json");
+  await writeFile(path, JSON.stringify(report));
+  assert.deepEqual(await run("diff", path), [{ ["base " + en]: keys, ["compare with " + fr]: {} }]);
+  const inputDiff = await run("diff-input", path);
+  assert.deepEqual(inputDiff[fr]["in input files, not in language " + fr], {
+    ["__proto__"]: 1, "PAGE.SAVE": 2,
+  });
+});
+
+test("rejects malformed reports instead of silently losing keys", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-invalid-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "broken.json");
+  for (const [command, report] of [
+    ["diff", "{"],
+    ["diff", { input: {}, translations: { en: "hello", fr: {} } }],
+    ["diff", { input: {}, translations: { en: { HELLO: null } } }],
+    ["diff-input", { input: { HELLO: {} }, translations: { en: {} } }],
+    ["diff-input", { input: { HELLO: { amount: 1, files: [42] } }, translations: {} }],
+  ]) {
+    await writeFile(path, typeof report === "string" ? report : JSON.stringify(report));
+    await assert.rejects(execFileAsync(process.execPath, [cliPath, command, path]), {
+      code: 1, stdout: "", stderr: /broken\.json/,
+    });
+  }
 });

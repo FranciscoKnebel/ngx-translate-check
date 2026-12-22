@@ -1,12 +1,12 @@
 import { readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
-import { extname, join } from "node:path";
+import { join } from "node:path";
 
-import type { InputUsage } from "./dictionary.js";
+import type { Counts, InputUsage } from "./dictionary.js";
 export { parseFile } from "./parser.js";
 
 export interface FilesOutput {
   input: Record<string, InputUsage>;
-  translations: Record<string, Record<string, number>>;
+  translations: Record<string, Counts>;
 }
 
 export async function getTranslationFiles(
@@ -24,73 +24,54 @@ export async function getProjectFiles(
 }
 
 async function readMatchingFiles(inputPath: string, fileTypes: string[]): Promise<string[]> {
-  const allowedExtensions = new Set(
-    fileTypes
-      .map((type) => type.trim().replace(/^\./, "").toLowerCase())
-      .filter(Boolean),
-  );
-  // Keep realpaths on each traversal path, not globally: distinct symlink aliases
-  // must remain distinct logical file paths while ancestor cycles are skipped.
-  const pendingDirectories: Array<{ path: string; ancestors: ReadonlySet<string> }> = [
-    { path: inputPath, ancestors: new Set<string>() },
-  ];
+  const suffixes = fileTypes
+    .map((type) => type.trim().replace(/^\./, "").toLowerCase())
+    .filter(Boolean)
+    .map((type) => "." + type);
+  if (!suffixes.length) {
+    throw new Error("Specify at least one file extension for " + inputPath);
+  }
+
+  // Only track the current path so distinct aliases of a directory are retained.
+  const ancestors = new Set<string>();
   const matchingFiles: string[] = [];
 
-  while (pendingDirectories.length > 0) {
-    const currentDirectory = pendingDirectories.pop();
-    if (currentDirectory === undefined) {
-      continue;
-    }
+  async function visit(directory: string, canonicalPath: string): Promise<void> {
+    if (ancestors.has(canonicalPath)) return;
+    ancestors.add(canonicalPath);
 
-    const resolvedDirectory = await realpath(currentDirectory.path);
-    if (currentDirectory.ancestors.has(resolvedDirectory)) {
-      continue;
-    }
-    const ancestors = new Set(currentDirectory.ancestors);
-    ancestors.add(resolvedDirectory);
-
-    const entries = await readdir(currentDirectory.path, { withFileTypes: true });
+    const entries = await readdir(directory, { withFileTypes: true });
     for (const entry of entries) {
-      // Match the previous glob behavior: hidden files/build caches are excluded.
-      if (entry.name.startsWith(".") || entry.name === "node_modules") {
-        continue;
-      }
+      if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
 
-      const entryPath = join(currentDirectory.path, entry.name);
-      let isDirectory = entry.isDirectory();
-      let isFile = entry.isFile();
-
+      const entryPath = join(directory, entry.name);
+      let target: Pick<typeof entry, "isFile" | "isDirectory"> = entry;
       if (entry.isSymbolicLink()) {
         try {
-          const target = await stat(entryPath);
-          isDirectory = target.isDirectory();
-          isFile = target.isFile();
+          target = await stat(entryPath);
         } catch (error) {
-          // Ignore dangling links and link loops, like a glob traversal does.
-          if (error !== null && typeof error === "object" && "code" in error &&
-              (error.code === "ENOENT" || error.code === "ELOOP")) {
+          // A dangling link or a link loop is not a source file.
+          if (error instanceof Error && "code" in error &&
+              (error.code === "ENOENT" || error.code === "ELOOP" || error.code === "ENOTDIR")) {
             continue;
           }
           throw error;
         }
       }
 
-      if (isDirectory) {
-        pendingDirectories.push({ path: entryPath, ancestors });
-        continue;
-      }
-
-      if (!isFile) {
-        continue;
-      }
-
-      const extension = extname(entry.name).slice(1).toLowerCase();
-      if (allowedExtensions.has(extension)) {
-        matchingFiles.push(entryPath);
+      if (target.isDirectory()) {
+        const resolved = entry.isSymbolicLink() ? await realpath(entryPath) : join(canonicalPath, entry.name);
+        await visit(entryPath, resolved);
+      } else if (target.isFile()) {
+        const name = entry.name.toLowerCase();
+        if (suffixes.some((suffix) => name.endsWith(suffix))) matchingFiles.push(entryPath);
       }
     }
+
+    ancestors.delete(canonicalPath);
   }
 
+  await visit(inputPath, await realpath(inputPath));
   return matchingFiles.sort();
 }
 
@@ -155,7 +136,7 @@ export async function writeJsonOrStdout(jsonPath: string | undefined, data: unkn
 
   const outputPath = jsonPath.endsWith(".json") ? jsonPath : jsonPath + ".json";
   await writeFile(outputPath, serialized + "\n", "utf8");
-  console.log('Results were written to "' + outputPath + '" file.');
+  console.error('Results were written to "' + outputPath + '" file.');
 }
 
 export async function readFilesOutput(fileName: string): Promise<FilesOutput> {
@@ -172,7 +153,23 @@ export async function readFilesOutput(fileName: string): Promise<FilesOutput> {
     throw new Error("Report must contain input and translations objects: " + fileName);
   }
 
+  for (const [key, usage] of Object.entries(parsed.input)) {
+    if (!isRecord(usage) || !isCount(usage.amount) || !Array.isArray(usage.files) ||
+        !usage.files.every((path) => typeof path === "string")) {
+      throw new Error("Invalid input usage for " + key + " in report: " + fileName);
+    }
+  }
+  for (const [language, counts] of Object.entries(parsed.translations)) {
+    if (!isRecord(counts) || !Object.values(counts).every(isCount)) {
+      throw new Error("Invalid translation counts for " + language + " in report: " + fileName);
+    }
+  }
+
   return parsed as unknown as FilesOutput;
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

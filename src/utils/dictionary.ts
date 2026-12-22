@@ -3,7 +3,7 @@ export interface InputUsage {
   files: string[];
 }
 
-export type TranslationUsageMap = Map<string, Map<string, number>>;
+export type Counts = Record<string, number>;
 
 export function addInputString(
   map: Map<string, InputUsage>,
@@ -11,60 +11,27 @@ export function addInputString(
   fileName: string,
 ): void {
   const existing = map.get(translationKey);
-
   if (existing) {
     existing.amount += 1;
     existing.files.push(fileName);
-    return;
+  } else {
+    map.set(translationKey, { amount: 1, files: [fileName] });
   }
-
-  map.set(translationKey, { amount: 1, files: [fileName] });
 }
 
-export function addTranslationString(
-  map: TranslationUsageMap,
-  languageFile: string,
-  translationKey: string,
-): void {
-  let languageMap = map.get(languageFile);
-
-  if (!languageMap) {
-    languageMap = new Map<string, number>();
-    map.set(languageFile, languageMap);
-  }
-
-  languageMap.set(translationKey, (languageMap.get(translationKey) ?? 0) + 1);
+// Enumerate each dictionary once, even when comparing every language pair.
+export function indexCounts(counts: Counts) {
+  return { counts, keys: Object.keys(counts) };
 }
 
-export function mapToObj<T>(map: Map<string, T>): Record<string, T> {
-  return Object.fromEntries(map.entries());
-}
+type IndexedCounts = ReturnType<typeof indexCounts>;
 
-export function translationMapToObj(
-  map: TranslationUsageMap,
-): Record<string, Record<string, number>> {
-  const result: Record<string, Record<string, number>> = Object.create(null) as Record<
-    string,
-    Record<string, number>
-  >;
-
-  for (const [languageFile, translations] of map.entries()) {
-    result[languageFile] = mapToObj(translations);
+export function onlyIn(left: IndexedCounts, right: IndexedCounts): Counts {
+  const result: Counts = Object.create(null);
+  for (const key of left.keys) {
+    if (!Object.hasOwn(right.counts, key)) {
+      result[key] = left.counts[key];
+    }
   }
-
   return result;
-}
-
-export function diffKeys<T>(
-  left: Record<string, T>,
-  right: Record<string, T>,
-): [Record<string, T>, Record<string, T>] {
-  const leftOnly = Object.fromEntries(
-    Object.entries(left).filter(([key]) => !Object.hasOwn(right, key)),
-  );
-  const rightOnly = Object.fromEntries(
-    Object.entries(right).filter(([key]) => !Object.hasOwn(left, key)),
-  );
-
-  return [leftOnly, rightOnly];
 }

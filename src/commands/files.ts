@@ -1,16 +1,8 @@
-import { performance } from "node:perf_hooks";
 import { join } from "node:path";
 
 import type { Command } from "commander";
 
-import {
-  addInputString,
-  addTranslationString,
-  mapToObj,
-  translationMapToObj,
-  type InputUsage,
-  type TranslationUsageMap,
-} from "../utils/dictionary.js";
+import { addInputString, type Counts, type InputUsage } from "../utils/dictionary.js";
 import {
   getProjectFiles,
   getTranslationFiles,
@@ -50,68 +42,32 @@ export function registerFilesCommand(program: Command): void {
       const projectFileTypes = splitTypes(options.inputTypes);
       const translationFileTypes = splitTypes(options.i18nTypes);
 
-      console.log('Project path: "' + projectPath + '".');
-      console.log("Project input file types: " + projectFileTypes.join());
-      console.log('i18n folder: "' + i18nPath + '".');
-      console.log("i18n file types: " + translationFileTypes.join());
-      console.log("");
-
       const [projectFiles, translationFiles] = await Promise.all([
         getProjectFiles(projectPath, projectFileTypes),
         getTranslationFiles(i18nPath, translationFileTypes),
       ]);
 
-      console.log("Total project files found: " + projectFiles.length);
-      console.log("Total translation files found: " + translationFiles.length);
-
-      const inputFilesMap = new Map<string, InputUsage>();
-      const parseProjectStarted = performance.now();
-
+      const input = new Map<string, InputUsage>();
       for (const file of projectFiles) {
-        for (const translationKey of parseFile(file, options.translateService)) {
-          addInputString(inputFilesMap, translationKey, file);
+        for (const key of parseFile(file, options.translateService)) {
+          addInputString(input, key, file);
         }
       }
 
-      console.log(
-        "Finished parsing project files in " +
-          (performance.now() - parseProjectStarted).toFixed(3) +
-          "ms.",
-      );
-      console.log("Total unique translation keys used in project files: " + inputFilesMap.size);
-
-      let totalTranslationsUsed = 0;
-      for (const entry of inputFilesMap.values()) {
-        totalTranslationsUsed += entry.amount;
-      }
-      console.log("Total translations used in project files: " + totalTranslationsUsed);
-
-      const translationsMap: TranslationUsageMap = new Map();
-      const parseTranslationsStarted = performance.now();
-
+      const translations: FilesOutput["translations"] = Object.create(null);
       for (const file of translationFiles) {
-        const parsedTranslations = await parseTranslation(file);
-        const keys = Object.keys(parsedTranslations);
-        console.log(
-          "Parsed '" + file + "' for " + keys.length + " translation strings.",
-        );
-
-        for (const key of keys) {
-          addTranslationString(translationsMap, file, key);
+        const counts: Counts = Object.create(null);
+        for (const key of Object.keys(await parseTranslation(file))) {
+          counts[key] = 1;
         }
+        translations[file] = counts;
       }
 
-      console.log(
-        "Finished parsing translation files in " +
-          (performance.now() - parseTranslationsStarted).toFixed(3) +
-          "ms.",
+      console.error(
+        "Scanned " + projectFiles.length + " project files and " +
+        translationFiles.length + " translation files. Found " + input.size + " unique keys.",
       );
-
-      const response: FilesOutput = {
-        input: mapToObj(inputFilesMap),
-        translations: translationMapToObj(translationsMap),
-      };
-
+      const response: FilesOutput = { input: Object.fromEntries(input), translations };
       await writeJsonOrStdout(options.json, response);
     });
 }
