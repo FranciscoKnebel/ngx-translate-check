@@ -206,3 +206,31 @@ test("regular expressions and division do not hide later template keys", async (
   ].join("\n"));
   assert.deepEqual(parseFile(html), ["NEXT", "AFTER", "BLOCK", "DIVISION", "NON_NULL", "CHAIN"]);
 });
+
+test("applies the same literal rules to standalone keys and array elements", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-elements-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "typed.ts");
+  await writeFile(file, [
+    "translateService.instant('DIRECT'!);",
+    "translateService.get([('ONE'), ('TWO' as const), 'THREE', 'FOUR'!]);",
+    "translateService.get([('NOT.' + id), callback('ARG'), ('PREFIX') + id]);",
+    "translateService.get(['LABEL', `prefix.${a, 'PART', b}`, 'NEXT']);",
+    "translateService.get('KEY' as string & { readonly brand?: true });",
+  ].join("\n"));
+  assert.deepEqual(parseFile(file), ["DIRECT", "ONE", "TWO", "THREE", "FOUR", "LABEL", "NEXT", "KEY"]);
+});
+
+test("handles quoted template properties and literal backslashes in HTML attributes", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-template-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "component.ts");
+  const html = join(directory, "component.html");
+  await writeFile(file, [
+    "@Component({ 'template': `<span>{{ 'INLINE' | translate }}</span>` }) class C {}",
+    "const example = show ? 'template' : `{{ 'IGNORE' | translate }}`;",
+  ].join("\n"));
+  await writeFile(html, String.raw`<input title="directory\" [placeholder]="'LABEL' | translate"> {{ 'NEXT' | translate }}`);
+  assert.deepEqual(parseFile(file), ["INLINE"]);
+  assert.deepEqual(parseFile(html), ["LABEL", "NEXT"]);
+});

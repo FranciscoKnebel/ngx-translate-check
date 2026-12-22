@@ -1,5 +1,5 @@
 export interface Token {
-  type: 'identifier' | 'punctuator' | 'string' | 'regular-expression' | 'template' | 'template-boundary';
+  type: 'identifier' | 'punctuator' | 'string' | 'regular-expression' | 'template' | 'template-open' | 'template-close';
   value: string;
 }
 
@@ -158,7 +158,7 @@ export function tokenizeCode(source: string, stringEscapeMode: 'javascript' | 'a
     let previousIndex = tokens.length - 1;
     while (tokens[previousIndex]?.type === 'punctuator' && tokens[previousIndex].value === '!') previousIndex--;
     const previous = tokens[previousIndex];
-    if (!previous) return true;
+    if (!previous || previous.type === 'template-open') return true;
 
     if (
       previous.type === 'identifier' &&
@@ -226,9 +226,9 @@ export function tokenizeCode(source: string, stringEscapeMode: 'javascript' | 'a
       } else if (character === '$' && source[index + 1] === '{') {
         if (!hasInterpolation) tokens.push({ type: 'template', value: '' });
         hasInterpolation = true;
-        tokens.push({ type: 'template-boundary', value: '' });
+        tokens.push({ type: 'template-open', value: '' });
         index = readCode(index + 2, true);
-        tokens.push({ type: 'template-boundary', value: '' });
+        tokens.push({ type: 'template-close', value: '' });
         contentStart = index;
       } else {
         index++;

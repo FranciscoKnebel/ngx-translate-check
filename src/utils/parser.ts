@@ -39,6 +39,7 @@ function serviceArgument(tokens: Token[], index: number, path: string[]): number
 // Read common type references without consuming a following runtime operator.
 // For example, 'TITLE' as keyof typeof labels is static, 'PREFIX' as string + id is not.
 function afterAssertions(tokens: Token[], index: number): number {
+  while (isPunctuation(tokens[index], '!')) index++;
   while (tokens[index]?.type === 'identifier' && ['as', 'satisfies'].includes(tokens[index].value)) {
     do {
       index++;
@@ -48,6 +49,8 @@ function afterAssertions(tokens: Token[], index: number): number {
         index = afterGroup(tokens, index, '(', ')');
       } else if (isPunctuation(tokens[index], '[')) {
         index = afterGroup(tokens, index, '[', ']');
+      } else if (isPunctuation(tokens[index], '{')) {
+        index = afterGroup(tokens, index, '{', '}');
       } else if (tokens[index]?.type === 'identifier' || tokens[index]?.type === 'string') {
         index++;
         while (isPunctuation(tokens[index], '.') && tokens[index + 1]?.type === 'identifier') index += 2;
@@ -70,15 +73,16 @@ function endsArgument(tokens: Token[], index: number, closing: string, parenthes
   return isPunctuation(tokens[index], ',') || isPunctuation(tokens[index], closing);
 }
 
-function collectArgument(tokens: Token[], start: number, keys: string[]): void {
+function collectArgument(tokens: Token[], start: number, keys: string[], closing: ')' | ']' = ')'): void {
   let index = start;
   while (isPunctuation(tokens[index], '(')) index++;
   const argument = tokens[index];
-  if (argument?.type === 'string' && argument.value && endsArgument(tokens, index + 1, ')', index - start)) {
+  if (argument?.type === 'string' && argument.value && endsArgument(tokens, index + 1, closing, index - start)) {
     keys.push(argument.value);
     return;
   }
-  if (!isPunctuation(argument, '[')) return;
+  // Only the first argument can be an array. Its elements must be individual literals.
+  if (closing === ']' || !isPunctuation(argument, '[')) return;
 
   const elements: string[] = [];
   let depth = 0;
@@ -90,11 +94,11 @@ function collectArgument(tokens: Token[], start: number, keys: string[]): void {
       }
       return;
     }
-    if (depth === 0 && token.type === 'string' && token.value &&
-        (cursor === index + 1 || isPunctuation(tokens[cursor - 1], ',')) &&
-        endsArgument(tokens, cursor + 1, ']')) {
-      elements.push(token.value);
+    if (depth === 0 && (cursor === index + 1 || isPunctuation(tokens[cursor - 1], ','))) {
+      collectArgument(tokens, cursor, elements, ']');
     }
+    if (token.type === 'template-open') depth++;
+    if (token.type === 'template-close') depth--;
     if (token.type !== 'punctuator') continue;
     if ('[({'.includes(token.value)) depth++;
     if ('])}'.includes(token.value)) depth--;
@@ -113,7 +117,7 @@ function isPipeLiteral(tokens: Token[], index: number): boolean {
 
   // Reject suffixes of expressions like prefix + '.TITLE' | translate.
   const before = tokens[left];
-  if (!before) return true;
+  if (!before || before.type === 'template-open') return true;
   if (before.type === 'identifier') return before.value === 'of';
   if (before.type !== 'punctuator') return false;
   if (before.value === '?') return !isPunctuation(tokens[left - 1], '?');
@@ -146,11 +150,12 @@ export function parseFile(fileName: string, translateServiceName = 'translateSer
   if (!source.includes('template') && !source.includes(servicePath[0])) return keys;
   const tokens = tokenizeCode(source);
   for (const [index, token] of tokens.entries()) {
-    if (token.type !== 'identifier') continue;
-    if (token.value === 'template' && isPunctuation(tokens[index + 1], ':') &&
+    if (token.value === 'template' && (token.type === 'identifier' || token.type === 'string') &&
+        (isPunctuation(tokens[index - 1], '{') || isPunctuation(tokens[index - 1], ',')) &&
+        isPunctuation(tokens[index + 1], ':') &&
         tokens[index + 2]?.type === 'string') {
       collectTemplate(tokens[index + 2].value, servicePath, keys);
-    } else if (token.value === servicePath[0]) {
+    } else if (token.type === 'identifier' && token.value === servicePath[0]) {
       const argument = serviceArgument(tokens, index, servicePath);
       if (argument !== undefined) collectArgument(tokens, argument, keys);
     }

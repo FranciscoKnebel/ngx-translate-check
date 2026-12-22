@@ -9,11 +9,8 @@ function findHtmlTagEnd(source: string, start: number): number {
     const character = source[index];
 
     if (quote) {
-      if (character === '\\') {
-        index++;
-      } else if (character === quote) {
-        quote = null;
-      }
+      // Backslashes are literal in HTML attributes.
+      if (character === quote) quote = null;
     } else if (character === "'" || character === '"') {
       quote = character;
     } else if (character === '>') {
@@ -52,10 +49,7 @@ function extractExpressionsFromTag(tag: string): string[] {
     if (tag[index] === '"' || tag[index] === "'") {
       const quote = tag[index++];
       const valueStart = index;
-      while (index < tag.length && tag[index] !== quote) {
-        if (tag[index] === '\\') index++;
-        index++;
-      }
+      while (index < tag.length && tag[index] !== quote) index++;
       value = tag.slice(valueStart, index);
       if (tag[index] === quote) index++;
     } else {
