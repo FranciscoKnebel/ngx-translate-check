@@ -7,15 +7,16 @@
     "node": ">=24"
   },
   "scripts": {
+    "prebuild": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "build": "tsc --project tsconfig.json && node -e \"require('node:fs').chmodSync('dist/main.js', 0o755)\"",
     "dev": "tsc --project tsconfig.json --watch",
     "typecheck": "tsc --project tsconfig.json --noEmit",
     "lint": "eslint src test",
     "test": "npm run build && node --test",
     "prepack": "npm run build",
-    "release:patch": "npm version patch",
-    "release:minor": "npm version minor",
-    "release:major": "npm version major"
+    "release:patch": "npm version --no-git-tag-version patch",
+    "release:minor": "npm version --no-git-tag-version minor",
+    "release:major": "npm version --no-git-tag-version major"
   },
   "main": "./dist/main.js",
   "bin": {
@@ -40,13 +41,13 @@
   },
   "homepage": "https://github.com/FranciscoKnebel/ngx-translate-check#readme",
   "dependencies": {
-    "commander": "15.0.0"
+    "commander": "15.1.0"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@types/node": "26.6.5",
-    "eslint": "10.13.0",
+    "@types/node": "24.19.5",
+    "eslint": "10.17.0",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.71.2"
+    "typescript-eslint": "8.77.0"
   }
 }

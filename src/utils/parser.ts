@@ -593,7 +593,7 @@ function extractExpressionsFromTag(tag: string): string[] {
     index++;
     while (index < tag.length && /\s/.test(tag[index])) index++;
 
-    let value = '';
+    let value: string;
     if (tag[index] === '"' || tag[index] === "'") {
       const quote = tag[index++];
       const valueStart = index;

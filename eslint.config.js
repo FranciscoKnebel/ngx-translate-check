@@ -1,23 +1,17 @@
 import js from "@eslint/js";
+import { defineConfig } from "eslint/config";
 import tseslint from "typescript-eslint";
 
-export default tseslint.config(
+export default defineConfig(
   {
-    ...js.configs.recommended,
-    files: ["test/**/*.js"],
+    files: ["test/**/*.js", "scripts/**/*.js"],
+    extends: [js.configs.recommended],
     languageOptions: {
-      ...js.configs.recommended.languageOptions,
-      globals: {
-        process: "readonly",
-        URL: "readonly",
-      },
+      globals: { process: "readonly", URL: "readonly" },
     },
   },
-  tseslint.configs.recommended,
   {
     files: ["src/**/*.ts"],
-    rules: {
-      "no-console": "off",
-    },
+    extends: [js.configs.recommended, tseslint.configs.recommended],
   },
 );
