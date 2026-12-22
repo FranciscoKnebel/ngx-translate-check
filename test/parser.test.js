@@ -156,10 +156,16 @@ test("respects type assertions while rejecting concatenated keys", async (contex
     "translateService.get('SAVE' satisfies TranslationKey);",
     "translateService.instant('CANCEL' as Messages.TranslationKey);",
     "translateService.get((['ARRAY'] as const) satisfies readonly string[]);",
+    "translateService.get('KEYOF' as keyof typeof translations);",
+    "translateService.get('INDEX' as Messages['key']);",
+    "translateService.get('SATISFIES' satisfies keyof Messages);",
+    "translateService.get('UNION' as 'UNION' | 'OTHER');",
     "translateService.get('PREFIX' as string + code);",
     "translateService.get(['X' as string + code, 'VALID' satisfies Messages.Key]);",
   ].join("\n"));
-  assert.deepEqual(parseFile(file), ["A", "B", "SAVE", "CANCEL", "ARRAY", "VALID"]);
+  assert.deepEqual(parseFile(file), [
+    "A", "B", "SAVE", "CANCEL", "ARRAY", "KEYOF", "INDEX", "SATISFIES", "UNION", "VALID",
+  ]);
 });
 
 test("recognizes encoded quotes when finding Angular expression boundaries", async (context) => {
@@ -184,4 +190,19 @@ test("null translations are missing and empty strings are present", async (conte
   const file = join(directory, "en.json");
   await writeFile(file, '{"SAVE":null,"OK":"","LIST":["One",null,"Three"]}');
   assert.deepEqual({ ...await parseTranslation(file) }, { OK: "", "LIST.0": "One", "LIST.2": "Three" });
+});
+
+test("regular expressions and division do not hide later template keys", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-regex-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const html = join(directory, "page.html");
+  await writeFile(html, [
+    "{{ name.replace(/'/g, '') }} {{ 'NEXT' | translate }}",
+    "{{ /[(]/.test(choice) }} {{ 'AFTER' | translate }}",
+    "@if (/[/)]/.test(choice)) { {{ 'BLOCK' | translate }} }",
+    "{{ total / count }} {{ 'DIVISION' | translate }}",
+    "{{ total! / count }} {{ 'NON_NULL' | translate }}",
+    "{{ total / count / units }} {{ 'CHAIN' | translate }}",
+  ].join("\n"));
+  assert.deepEqual(parseFile(html), ["NEXT", "AFTER", "BLOCK", "DIVISION", "NON_NULL", "CHAIN"]);
 });

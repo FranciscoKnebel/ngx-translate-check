@@ -1,3 +1,4 @@
+import { regexPrefixes, skipRegularExpression } from './tokenizer.js';
 // Generated from Angular's WHATWG named-entity table, including its ngsp extension.
 import namedEntities from './htmlEntities.json' with { type: 'json' };
 
@@ -93,6 +94,7 @@ function expressionEnd(source: string, start: number, delimiter: '}}' | ')' | ';
   let depth = 0;
   let quote = '';
   let escaped = false;
+  let canStartRegex = true;
   for (let index = start; index < source.length; index++) {
     let character = source[index];
     if (character === '&') {
@@ -110,6 +112,7 @@ function expressionEnd(source: string, start: number, delimiter: '}}' | ')' | ';
       else if (character === quote) quote = '';
     } else if (character === "'" || character === '"' || character === '`') {
       quote = character;
+      canStartRegex = false;
     } else if (depth === 0 && character === delimiter[0] && source.startsWith(delimiter, index)) {
       return index;
     } else if (source.startsWith('//', index)) {
@@ -118,10 +121,14 @@ function expressionEnd(source: string, start: number, delimiter: '}}' | ')' | ';
       const end = source.indexOf('*/', index + 2);
       if (end === -1) return source.length;
       index = end + 1;
-    } else if (character === '(' || character === '[' || character === '{') {
-      depth++;
-    } else if (character === ')' || character === ']' || character === '}') {
-      depth = Math.max(0, depth - 1);
+    } else if (character === '/' && canStartRegex) {
+      index = skipRegularExpression(source, index) - 1;
+      canStartRegex = false;
+    } else if (!/\s/.test(character)) {
+      if (character === '(' || character === '[' || character === '{') depth++;
+      if (character === ')' || character === ']' || character === '}') depth = Math.max(0, depth - 1);
+      // A postfix non-null assertion leaves the preceding operand intact.
+      if (character !== '!') canStartRegex = regexPrefixes.has(character);
     }
   }
   return source.length;

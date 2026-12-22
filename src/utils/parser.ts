@@ -9,13 +9,13 @@ function isPunctuation(token: Token | undefined, value: string): boolean {
   return token?.type === 'punctuator' && token.value === value;
 }
 
-// Skip TS type arguments. Quoted '<' and '>' are string tokens, not delimiters.
-function afterTypeArguments(tokens: Token[], start: number): number {
-  if (!isPunctuation(tokens[start], '<')) return start;
+// Delimiters inside string literal types are not punctuation.
+function afterGroup(tokens: Token[], start: number, open: string, close: string): number {
+  if (!isPunctuation(tokens[start], open)) return start;
   let depth = 0;
   for (let index = start; index < tokens.length; index++) {
-    if (isPunctuation(tokens[index], '<')) depth++;
-    if (isPunctuation(tokens[index], '>') && --depth === 0) return index + 1;
+    if (isPunctuation(tokens[index], open)) depth++;
+    if (isPunctuation(tokens[index], close) && --depth === 0) return index + 1;
   }
   return tokens.length;
 }
@@ -32,20 +32,31 @@ function serviceArgument(tokens: Token[], index: number, path: string[]): number
   const method = tokens[index++];
   if (method?.type !== 'identifier' || !serviceMethods.has(method.value)) return;
   if (isPunctuation(tokens[index], '?') && isPunctuation(tokens[index + 1], '.')) index += 2;
-  index = afterTypeArguments(tokens, index);
+  index = afterGroup(tokens, index, '<', '>');
   if (isPunctuation(tokens[index], '(')) return index + 1;
 }
 
-// A type assertion can follow the literal or the parentheses around it.
+// Read common type references without consuming a following runtime operator.
+// For example, 'TITLE' as keyof typeof labels is static, 'PREFIX' as string + id is not.
 function afterAssertions(tokens: Token[], index: number): number {
   while (tokens[index]?.type === 'identifier' && ['as', 'satisfies'].includes(tokens[index].value)) {
-    index++;
-    if (tokens[index]?.value === 'readonly') index++;
-    if (tokens[index]?.type !== 'identifier' && tokens[index]?.type !== 'string') break;
-    index++;
-    while (isPunctuation(tokens[index], '.') && tokens[index + 1]?.type === 'identifier') index += 2;
-    index = afterTypeArguments(tokens, index);
-    while (isPunctuation(tokens[index], '[') && isPunctuation(tokens[index + 1], ']')) index += 2;
+    do {
+      index++;
+      while (tokens[index]?.type === 'identifier' &&
+             ['readonly', 'keyof', 'typeof'].includes(tokens[index].value)) index++;
+      if (isPunctuation(tokens[index], '(')) {
+        index = afterGroup(tokens, index, '(', ')');
+      } else if (isPunctuation(tokens[index], '[')) {
+        index = afterGroup(tokens, index, '[', ']');
+      } else if (tokens[index]?.type === 'identifier' || tokens[index]?.type === 'string') {
+        index++;
+        while (isPunctuation(tokens[index], '.') && tokens[index + 1]?.type === 'identifier') index += 2;
+        index = afterGroup(tokens, index, '<', '>');
+      } else {
+        return index;
+      }
+      while (isPunctuation(tokens[index], '[')) index = afterGroup(tokens, index, '[', ']');
+    } while (isPunctuation(tokens[index], '|') || isPunctuation(tokens[index], '&'));
   }
   return index;
 }

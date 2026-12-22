@@ -3,15 +3,46 @@ export interface Token {
   value: string;
 }
 
+function isIdentifierPart(character: string | undefined): boolean {
+  return character !== undefined && /[\w$]/.test(character);
+}
+
+export function skipRegularExpression(source: string, index: number): number {
+  let inCharacterClass = false;
+  index++;
+
+  while (index < source.length) {
+    const character = source[index];
+
+    if (character === '\\') {
+      index += 2;
+    } else if (character === '\n' || character === '\r') {
+      return index;
+    } else if (character === '[') {
+      inCharacterClass = true;
+      index++;
+    } else if (character === ']') {
+      inCharacterClass = false;
+      index++;
+    } else if (character === '/' && !inCharacterClass) {
+      index++;
+      while (index < source.length && isIdentifierPart(source[index])) index++;
+      return index;
+    } else {
+      index++;
+    }
+  }
+
+  return index;
+}
+
+export const regexPrefixes = new Set('({[,;=!:?&|+-*%^~<>/');
+
 export function tokenizeCode(source: string, stringEscapeMode: 'javascript' | 'angular' = 'javascript'): Token[] {
   const tokens: Token[] = [];
 
   function isIdentifierStart(character: string | undefined): boolean {
     return character !== undefined && /[A-Za-z_$]/.test(character);
-  }
-
-  function isIdentifierPart(character: string | undefined): boolean {
-    return character !== undefined && /[\w$]/.test(character);
   }
 
   function decodeStringValue(value: string, isTemplateLiteral = false, isAngularExpression = false): string {
@@ -124,7 +155,9 @@ export function tokenizeCode(source: string, stringEscapeMode: 'javascript' | 'a
   }
 
   function canStartRegularExpression(): boolean {
-    const previous = tokens[tokens.length - 1];
+    let previousIndex = tokens.length - 1;
+    while (tokens[previousIndex]?.type === 'punctuator' && tokens[previousIndex].value === '!') previousIndex--;
+    const previous = tokens[previousIndex];
     if (!previous) return true;
 
     if (
@@ -137,7 +170,7 @@ export function tokenizeCode(source: string, stringEscapeMode: 'javascript' | 'a
     if (previous.type === 'punctuator' && previous.value === ')') {
       let parenthesisDepth = 0;
 
-      for (let index = tokens.length - 1; index >= 0; index--) {
+      for (let index = previousIndex; index >= 0; index--) {
         if (tokens[index].type === 'punctuator' && tokens[index].value === ')') parenthesisDepth++;
         if (tokens[index].type === 'punctuator' && tokens[index].value === '(') parenthesisDepth--;
 
@@ -150,36 +183,7 @@ export function tokenizeCode(source: string, stringEscapeMode: 'javascript' | 'a
     }
 
     return previous.type === 'punctuator' &&
-      ['(', '{', '[', ',', ';', '=', '!', ':', '?', '&', '|', '+', '-', '*', '%', '^', '~', '<', '>'].includes(previous.value);
-  }
-
-  function skipRegularExpression(index: number): number {
-    let inCharacterClass = false;
-    index++;
-
-    while (index < source.length) {
-      const character = source[index];
-
-      if (character === '\\') {
-        index += 2;
-      } else if (character === '\n' || character === '\r') {
-        return index;
-      } else if (character === '[') {
-        inCharacterClass = true;
-        index++;
-      } else if (character === ']') {
-        inCharacterClass = false;
-        index++;
-      } else if (character === '/' && !inCharacterClass) {
-        index++;
-        while (index < source.length && isIdentifierPart(source[index])) index++;
-        return index;
-      } else {
-        index++;
-      }
-    }
-
-    return index;
+      regexPrefixes.has(previous.value);
   }
 
   function readQuotedString(index: number, quote: string): number {
@@ -265,7 +269,7 @@ export function tokenizeCode(source: string, stringEscapeMode: 'javascript' | 'a
         index = readTemplate(index);
       } else if (character === '/' && canStartRegularExpression()) {
         tokens.push({ type: 'regular-expression', value: '' });
-        index = skipRegularExpression(index);
+        index = skipRegularExpression(source, index);
       } else if (isIdentifierStart(character)) {
         const start = index;
         index++;
