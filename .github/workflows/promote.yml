@@ -16,8 +16,7 @@ on:
           - next
           - beta
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: npm-promote-${{ inputs.dist_tag }}
@@ -25,22 +24,20 @@ concurrency:
 
 jobs:
   promote:
-    if: github.repository == 'FranciscoKnebel/ngx-translate-check'
+    if: >-
+      github.repository == 'FranciscoKnebel/ngx-translate-check' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     environment: npm
     permissions:
-      contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-          registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - run: npm install --global npm@12.2.0
+      - run: npm install --global --ignore-scripts npm@12.2.3
       - name: Validate and promote existing npm package version
         env:
           PACKAGE_VERSION: ${{ inputs.version }}
@@ -51,6 +48,8 @@ jobs:
             echo "::error::Enter an existing stable semver version"
             exit 1
           fi
-          npm view "ngx-translate-check@$PACKAGE_VERSION" version
-          npm dist-tag add "ngx-translate-check@$PACKAGE_VERSION" "$DIST_TAG"
+          [[ "$DIST_TAG" =~ ^(latest|next|beta)$ ]]
+          package="ngx-translate-check@$PACKAGE_VERSION"
+          [[ "$(npm view "$package" version)" == "$PACKAGE_VERSION" ]]
+          npm dist-tag add "$package" "$DIST_TAG"
           npm dist-tag ls ngx-translate-check

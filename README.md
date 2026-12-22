@@ -1,119 +1,122 @@
 # ngx-translate-check
 
-A command-line tool for checking missing and unused translation keys in Angular projects that use ngx-translate.
-
-## Requirements
-
-- Node.js 24 or newer.
-- Translation files in JSON format.
-
-## Install
+Find missing and unused translation keys in Angular projects that use ngx-translate. Version 2 requires Node.js 24 or newer and JSON translation files.
 
 ~~~sh
 npm install --global ngx-translate-check
 ~~~
 
-## Usage
-
-### Scan project and translation files
+## Check a project
 
 ~~~sh
-ngx-translate-check files ./my-angular-project --json translations-report.json
+ngx-translate-check files ./my-angular-project --json report.json
+ngx-translate-check diff report.json --base 0
+ngx-translate-check diff-input report.json
 ~~~
 
-By default, project files are scanned for `ts`, `html`, and `js` files, and translations are read from `src/assets/i18n` inside the project. The scanner skips `node_modules`.
+Each command writes JSON to stdout. Use `--json <path>` to write a file instead. The CLI appends `.json` if needed. Diagnostics go to stderr. A successful comparison exits with code 0 even when it finds differences. Invalid input and file errors produce a nonzero exit code.
 
-When the translations are elsewhere, pass `--i18nPath`. Use `--i18nTypes` and `--inputTypes` to change the comma-separated file extensions.
+### Scan source and translation files
+
+By default, `files` scans `.ts`, `.html`, and `.js` files under the project root. It reads JSON files from `src/assets/i18n` inside the project. Paths in the report follow the input paths. The scanner sorts file names, skips hidden entries and `node_modules`, and follows symlinks. Separate aliases count as separate paths.
 
 ~~~sh
-ngx-translate-check files ./my-angular-project --i18nPath ./translations --inputTypes ts,html --translateService i18n --json translations-report.json
+ngx-translate-check files ./my-angular-project --i18nPath ./translations --inputTypes ts,html --translateService i18n --json report.json
 ~~~
 
-The scanner recognizes ngx-translate pipes across line breaks, such as a key on one line and `| translate` on the next. It also recognizes literal keys passed to the TranslateService methods `instant`, `get`, `stream`, and `getStreamOnTranslationChange`. The service variable defaults to `translateService`; use `--translateService` if your project injects it under another name.
+| Option | Effect |
+| --- | --- |
+| `--i18n <folder>` | Read translations from a different folder inside the project. |
+| `--i18nPath <path>` | Override the translation folder using an absolute path or a path relative to the working directory. |
+| `--inputTypes <types>` | Select comma-separated extensions such as `component.ts,html`. |
+| `--i18nTypes <types>` | Select translation file extensions such as `i18n.json`. Contents must still be JSON objects. |
+| `--translateService <name>` | Match the service variable or dotted path. Defaults to `translateService`. |
 
-Only literal string keys are extracted. Dynamically constructed keys cannot be inferred.
+The scanner looks for literal keys in Angular `translate` pipes and calls to `instant`, `get`, `stream`, and `getStreamOnTranslationChange`. It supports multiline pipes, inline templates, Angular control flow, `@let`, and literal array elements. It does not evaluate code or resolve dynamically constructed keys. Review reported unused keys before deleting translations.
 
-The report contains:
+A report for a project scanned from `.` might look like this.
 
 ~~~json
 {
   "input": {
     "PAGE.TITLE": {
-      "amount": 1,
-      "files": ["src/app/page.component.ts"]
+      "amount": 2,
+      "files": ["src/page.html", "src/page.ts"]
     }
   },
   "translations": {
-    "src/assets/i18n/en.json": {
-      "PAGE.TITLE": 1,
-      "PAGE.SAVE": 1
-    }
+    "src/assets/i18n/en.json": { "PAGE.TITLE": 1, "PAGE.SAVE": 1 },
+    "src/assets/i18n/fr.json": {}
   }
 }
 ~~~
 
-### Compare translation files
+Each occurrence adds a file path, so a file may appear more than once. Nested translations become dotted keys and array entries use numeric indexes. An empty translation file containing `{}` stays in the report.
 
-Compare the first translation file with the others:
+### Compare languages
 
-~~~sh
-ngx-translate-check diff translations-report.json --base 0 --json translation-diff.json
+`diff` uses a zero-based index in the report's translation file order. The default is `--base 0`. For the report above it returns the following JSON.
+
+~~~json
+[
+  {
+    "base src/assets/i18n/en.json": { "PAGE.TITLE": 1, "PAGE.SAVE": 1 },
+    "compare with src/assets/i18n/fr.json": {}
+  }
+]
 ~~~
 
-In v2, a non-negative `--base` returns an array with one comparison for each other translation file. Each comparison contains `base <file>` and `compare with <file>` objects holding the keys exclusive to that file. A report with only one language returns an empty array. This replaces the v1 object, which only included the first comparison and omitted additional languages.
-
-Use a negative base index to compare every language with every other language:
+Each side contains only keys missing from the other file. A single language returns `[]`. Use a negative index to get an array of comparison arrays, one for each base language.
 
 ~~~sh
-ngx-translate-check diff translations-report.json --base -1 --json all-language-diffs.json
+ngx-translate-check diff report.json --base -1 --json all-language-diffs.json
 ~~~
-
-A negative `--base` returns an array of comparison arrays, one for each base language.
 
 ### Compare project usage with translations
 
+`diff-input` reports keys used in the project but missing from each language, and keys defined in that language but unused in the project.
+
 ~~~sh
-ngx-translate-check diff-input translations-report.json --json input-diff.json
+ngx-translate-check diff-input report.json --json input-diff.json
 ~~~
 
-Use `--help` on the root command or any subcommand to see all options.
+### Migrating from v1
+
+- For a non-negative base, `diff` now returns an array containing **every** comparison. Version 1 returned only the first comparison object.
+- Both diff commands return objects mapping keys to counts in place of arrays of key paths. Translation counts are 1 for each defined key. Project counts are the number of uses.
+- To capture a report in a script, redirect stdout or use `--json`. Progress messages no longer appear in stdout.
 
 ## Development
 
 ~~~sh
-npm install
-npm run build
-npm run typecheck
-npm run lint
-npm test
+npm ci
+npm run verify
 ~~~
 
-The test command builds the TypeScript source and runs the Node.js test suite.
+`verify` runs ESLint, builds with strict TypeScript checking, runs the Node.js tests, then packs and installs the CLI in a temporary directory and checks its executable and HTML entity handling. The [CI workflow](.github/workflows/ci.yml) runs these checks on Node.js 24 and 26. For a quick local cycle use `npm test` or `npm run typecheck`.
 
-## Versioning
+## Publishing
 
-Releases are built and published by [GitHub Actions](.github/workflows/release.yml), using npm trusted publishing (OIDC) and npm provenance. No long-lived npm token is needed.
+The [release workflow](.github/workflows/release.yml) uses [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) and provenance. It requires no long-lived npm token.
 
-One-time setup for the package maintainer:
+### Maintainer setup
 
-1. In the `ngx-translate-check` package settings on npmjs.com, add GitHub Actions trusted publishers for repository `FranciscoKnebel/ngx-translate-check` and workflow files `release.yml` and `promote.yml`. Set their environment to `npm`. Enable **Allow npm dist-tag** for `promote.yml`.
-2. In the GitHub repository settings, protect the `npm` Actions environment with required reviewers if releases should require approval.
+1. Protect the default branch (currently `master`) and restrict who can create, move, or delete release tags. Set the GitHub Actions `npm` environment to allow the default branch and release tags only. Configure required reviewers for manual approval if desired.
+2. In the npm package settings, configure GitHub Actions trusted publishers for `FranciscoKnebel/ngx-translate-check` with environment `npm`. Allow direct `npm publish` for `release.yml`. Allow `npm dist-tag` for `promote.yml`. Configure them close to first use because npm expires unverified connections.
 
-To publish a new version:
+### Release a stable version
 
-1. Change the version in `package.json` and `package-lock.json` in a PR, and merge it into the repository's default branch (currently `master`).
-2. Create a matching version tag **on the merged commit** (for example, `git tag v2.0.0 && git push origin v2.0.0`).
-3. The `Release` workflow verifies that the tag matches the package version and that the commit is on the repository's default branch, runs lint, typecheck, tests, and packaging checks, then publishes to npm and creates GitHub release notes.
+1. Run `npm run release:patch`, `npm run release:minor`, or `npm run release:major` to update both package files without creating a tag. Commit the changes and merge the PR. Skip the bump if the target version is already set.
+2. Tag the merged commit on the default branch. For example, run `git tag v2.0.0 <merged-commit>` and `git push origin v2.0.0`.
+3. The workflow verifies the tag, package version and ancestry, then builds and tests the tarball with read-only access. Separate jobs publish that tarball to npm and create the GitHub release.
 
-To retry a failed or partially completed release, run the `Release` workflow manually from GitHub Actions and supply the existing tag. The workflow skips npm publication if that version is already on the registry and creates the GitHub release if it is missing.
+To recover from a failed release, rerun the failed jobs or dispatch the workflow **on the same tag** with `gh workflow run release.yml --ref v2.0.0`. The workflow checks the existing npm tarball's integrity before resuming. A mismatch stops the release.
 
-To point `latest`, `next`, or `beta` at an already published version without republishing it, manually run **Promote npm version** from GitHub Actions with a version and destination dist-tag.
-
-The `CI` workflow tests Node.js 24 and 26 for all PRs. See the [release tags](https://github.com/FranciscoKnebel/ngx-translate-check/tags) for published versions. Version 2 requires Node.js 24 or newer.
+To move `latest`, `next`, or `beta` to an existing stable version, run [Promote npm version](.github/workflows/promote.yml) from the default branch. Select the destination tag and enter the version without a leading `v`.
 
 ## Authors
 
-Initial implementation by [Francisco Knebel](https://github.com/FranciscoKnebel). Project idea credits to [Arthur Jacobs](https://github.com/asjacobs92).
+Initial implementation by [Francisco Knebel](https://github.com/FranciscoKnebel). Project idea by [Arthur Jacobs](https://github.com/asjacobs92).
 
 ## License
 
