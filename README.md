@@ -110,6 +110,8 @@ The [release workflow](.github/workflows/release.yml) uses [npm trusted publishi
 2. Tag the merged commit on the default branch. For example, run `git tag v2.0.0 <merged-commit>` and `git push origin v2.0.0`.
 3. The workflow verifies the tag, package version and ancestry, then builds and tests the tarball with read-only access. Separate jobs publish that tarball to npm and create the GitHub release.
 
+A draft or prerelease for the same tag stops the workflow. Resolve it in GitHub before retrying. The workflow leaves existing release notes untouched and accepts an existing stable release.
+
 To recover from a failed release, rerun the failed jobs or dispatch the workflow **on the same tag** with `gh workflow run release.yml --ref v2.0.0`. The workflow checks the existing npm tarball's integrity before resuming. A mismatch stops the release.
 
 To move `latest`, `next`, or `beta` to an existing stable version, run [Promote npm version](.github/workflows/promote.yml) from the default branch. Select the destination tag and enter the version without a leading `v`.
