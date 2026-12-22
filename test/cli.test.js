@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFile, spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -243,4 +243,30 @@ test("reports invalid translations and write failures without emitting a partial
   await assert.rejects(execFileAsync(process.execPath, [...args, "--json", join(directory, "missing", "report")]), {
     code: 1, stdout: "", stderr: /report\.json/,
   });
+});
+
+test("fails when redirected stdout cannot accept the complete report", {
+  skip: process.platform !== "linux" && "Requires Linux /dev/full and prlimit",
+}, async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "ngx-translate-check-stdout-error-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "report.json");
+  await writeFile(path, JSON.stringify({ input: {}, translations: { en: { ["K".repeat(4096)]: 1 }, fr: {} } }));
+  const args = [process.execPath, cliPath, "diff", path];
+
+  const full = await open("/dev/full", "w");
+  context.after(() => full.close());
+  const failed = spawnSync(args[0], args.slice(1), { stdio: ["ignore", full.fd, "pipe"], encoding: "utf8" });
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /ENOSPC/);
+
+  const limited = await open(join(directory, "limited.json"), "w");
+  context.after(() => limited.close());
+  const partial = spawnSync("prlimit", ["--fsize=1024:1024", "--", ...args], {
+    stdio: ["ignore", limited.fd, "pipe"], encoding: "utf8",
+  });
+  if (partial.error?.code === "ENOENT") return context.diagnostic("prlimit unavailable");
+  assert.equal((await limited.stat()).size, 1024);
+  assert.equal(partial.status, 1);
+  assert.match(partial.stderr, /EFBIG/);
 });

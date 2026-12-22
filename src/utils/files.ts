@@ -1,3 +1,4 @@
+import { fstatSync, writeFileSync } from "node:fs";
 import { readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TextDecoder } from "node:util";
@@ -136,13 +137,20 @@ export async function writeJsonOrStdout(jsonPath: string | undefined, data: unkn
     throw new Error("The command produced a value that cannot be serialized as JSON.");
   }
 
+  const output = serialized + "\n";
   if (!jsonPath) {
-    console.log(serialized);
+    // The stdout stream can treat a short write to a regular file as complete.
+    // writeFileSync retries the remainder. Pipes need Node's stream buffering.
+    if (fstatSync(process.stdout.fd).isFile()) {
+      writeFileSync(process.stdout.fd, output);
+    } else {
+      process.stdout.write(output);
+    }
     return;
   }
 
   const outputPath = jsonPath.endsWith(".json") ? jsonPath : jsonPath + ".json";
-  await writeFile(outputPath, serialized + "\n", "utf8");
+  await writeFile(outputPath, output, "utf8");
   console.error('Results were written to "' + outputPath + '" file.');
 }
 

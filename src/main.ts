@@ -22,8 +22,11 @@ program
 
 commandBuilder(program);
 
-program.parseAsync(process.argv).catch((error: unknown) => {
+function reportError(error: unknown): void {
   const message = error instanceof Error ? error.message : String(error);
   console.error("Error: " + message);
   process.exitCode = 1;
-});
+}
+
+process.stdout.on("error", reportError);
+program.parseAsync(process.argv).catch(reportError);
